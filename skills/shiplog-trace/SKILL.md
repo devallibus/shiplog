@@ -45,11 +45,12 @@ Resolve `scripts/shiplog-trace.mjs` relative to this skill directory:
 node scripts/shiplog-trace.mjs init                           # create starter actions.json
 node scripts/shiplog-trace.mjs gen [--file actions.json]      # validate + emit TS, MD, overlay
 node scripts/shiplog-trace.mjs check [--stage step-1] [--format table|md|json|html] [--out FILE] [--strict]
-node scripts/shiplog-trace.mjs diff [--base origin/main]      # block deleted/renumbered IDs in CI
+node scripts/shiplog-trace.mjs diff [--base REF]              # block deleted/renumbered IDs in CI (auto-detects default branch)
 ```
 
 `check` scans wireframes, UI, code, and tests (excluding generated files) and automatically flags:
-- **`POTEMKIN_STUB`:** UI or wireframe renders the control, but backend/code wiring is missing.
+- **`WIREFRAME_ONLY`:** Wireframe renders the control, live UI and backend code are not built yet.
+- **`POTEMKIN_STUB`:** Live UI renders the control, but backend/code wiring is missing.
 - **`UNVERIFIED`:** UI and code exist, but no test references the code.
 - **Orphan / retired leaks:** Code references an unregistered or retired ID (exits non-zero).
 

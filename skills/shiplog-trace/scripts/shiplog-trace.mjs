@@ -313,6 +313,20 @@ function generateOverlayJs(reg) {
     document.head.appendChild(style);
   }
 
+  function el(tag, props, text) {
+    const node = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (k === "style" && typeof v === "object") Object.assign(node.style, v);
+        else if (k === "className") node.className = v;
+        else if (k === "id") node.id = v;
+        else node.setAttribute(k, String(v));
+      }
+    }
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
   function showDrawer(id, kind) {
     let d = document.getElementById(DRAWER_ID);
     if (!d) {
@@ -320,28 +334,52 @@ function generateOverlayJs(reg) {
       d.id = DRAWER_ID;
       document.body.appendChild(d);
     }
+    d.replaceChildren();
     const meta = CATALOG[id];
     const screen = meta && meta.screen ? (Array.isArray(meta.screen) ? meta.screen.join(", ") : meta.screen) : "";
     const promptPrefix = screen && screen !== "*" ? \`On [\${screen}], modify [\${id}]: \` : \`Modify [\${id}]: \`;
-    d.innerHTML = \`
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-        <div><code>\${id}</code> <span style="opacity:.7;font-size:11px;">\${meta ? meta.kind + " · " + meta.stage + " · " + meta.status : "UNREGISTERED " + kind}</span></div>
-        <button id="slt-close">Close</button>
-      </div>
-      \${meta && meta.title ? \`<div style="font-weight:600;margin-bottom:4px;">\${meta.title}</div>\` : ""}
-      \${meta && meta.route ? \`<div style="opacity:.8;margin-bottom:4px;">Route: <code>\${meta.route}</code></div>\` : ""}
-      <div style="opacity:.92;margin-bottom:10px;">\${meta ? meta.outcome : "This code is in the DOM but missing from actions.json."}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="primary" id="slt-copy">Copy LLM Prompt</button>
-      </div>
-    \`;
-    d.querySelector("#slt-close").onclick = () => d.remove();
-    d.querySelector("#slt-copy").onclick = () => {
+
+    const header = el("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" } });
+    const left = el("div");
+    left.appendChild(el("code", null, id));
+    left.appendChild(document.createTextNode(" "));
+    left.appendChild(
+      el(
+        "span",
+        { style: { opacity: "0.7", fontSize: "11px" } },
+        meta ? \`\${meta.kind} · \${meta.stage} · \${meta.status}\` : \`UNREGISTERED \${kind}\`
+      )
+    );
+    const closeBtn = el("button", { id: "slt-close", type: "button" }, "Close");
+    closeBtn.onclick = () => d.remove();
+    header.append(left, closeBtn);
+    d.appendChild(header);
+
+    if (meta && meta.title) {
+      d.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "4px" } }, meta.title));
+    }
+    if (meta && meta.route) {
+      const routeRow = el("div", { style: { opacity: "0.8", marginBottom: "4px" } }, "Route: ");
+      routeRow.appendChild(el("code", null, meta.route));
+      d.appendChild(routeRow);
+    }
+    d.appendChild(
+      el(
+        "div",
+        { style: { opacity: "0.92", marginBottom: "10px" } },
+        meta ? meta.outcome : "This code is in the DOM but missing from actions.json."
+      )
+    );
+
+    const actionsRow = el("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } });
+    const copyBtn = el("button", { id: "slt-copy", className: "primary", type: "button" }, "Copy LLM Prompt");
+    copyBtn.onclick = () => {
       if (navigator.clipboard) navigator.clipboard.writeText(promptPrefix);
-      const btn = d.querySelector("#slt-copy");
-      btn.textContent = "Copied: " + promptPrefix;
-      setTimeout(() => { btn.textContent = "Copy LLM Prompt"; }, 1800);
+      copyBtn.textContent = "Copied: " + promptPrefix;
+      setTimeout(() => { copyBtn.textContent = "Copy LLM Prompt"; }, 1800);
     };
+    actionsRow.appendChild(copyBtn);
+    d.appendChild(actionsRow);
   }
 
   function render() {
@@ -358,15 +396,15 @@ function generateOverlayJs(reg) {
       layer.id = LAYER_ID;
       document.body.appendChild(layer);
     }
-    layer.innerHTML = "";
+    layer.replaceChildren();
     const targets = document.querySelectorAll("[data-screen], [data-action]");
     let count = 0;
     let unknown = 0;
-    targets.forEach((el) => {
-      const rect = el.getBoundingClientRect();
+    targets.forEach((elNode) => {
+      const rect = elNode.getBoundingClientRect();
       if (rect.width < 2 || rect.height < 2) return;
-      const sId = el.getAttribute("data-screen");
-      const aId = el.getAttribute("data-action");
+      const sId = elNode.getAttribute("data-screen");
+      const aId = elNode.getAttribute("data-action");
       const entries = [];
       if (sId) entries.push(["screen", sId]);
       if (aId) entries.push(["action", aId]);
@@ -395,9 +433,15 @@ function generateOverlayJs(reg) {
       });
     });
 
-    const bar = document.createElement("div");
-    bar.className = "slt-pill-bar";
-    bar.innerHTML = \`<span><strong>TRACE</strong> · \${count} visible\${unknown ? \` · <span style="color:#f87171;">\${unknown} unknown</span>\` : ""}</span><span style="opacity:.65;">Alt+Shift+C</span>\`;
+    const bar = el("div", { className: "slt-pill-bar" });
+    const summary = el("span");
+    summary.appendChild(el("strong", null, "TRACE"));
+    summary.appendChild(document.createTextNode(\` · \${count} visible\`));
+    if (unknown) {
+      summary.appendChild(document.createTextNode(" · "));
+      summary.appendChild(el("span", { style: { color: "#f87171" } }, \`\${unknown} unknown\`));
+    }
+    bar.append(summary, el("span", { style: { opacity: "0.65" } }, "Alt+Shift+C"));
     layer.appendChild(bar);
   }
 
@@ -517,11 +561,31 @@ function classifyFile(relPath, cfg) {
   return null;
 }
 
-function scanRepo(reg, rootDir) {
+function isGeneratedTraceFile(content) {
+  const head = content.slice(0, 256);
+  return (
+    head.includes("GENERATED BY shiplog-trace.mjs") ||
+    head.includes("Generated by <code>shiplog-trace</code>")
+  );
+}
+
+function scanRepo(reg, rootDir, registryPath) {
   const cfg = reg.config || {};
   const scanDirs = Array.isArray(cfg.scanDirs) && cfg.scanDirs.length
     ? cfg.scanDirs
     : ["src", "apps", "packages", "docs/wireframes", "tests", "e2e"];
+
+  const skipAbs = new Set();
+  if (registryPath) {
+    skipAbs.add(path.resolve(registryPath));
+    const regDir = path.dirname(path.resolve(registryPath));
+    const outCfg = cfg.outputs || {};
+    for (const v of Object.values(outCfg)) {
+      if (typeof v === "string" && v.trim()) {
+        skipAbs.add(path.resolve(regDir, v));
+      }
+    }
+  }
 
   const known = new Map();
   const constToId = new Map();
@@ -564,6 +628,7 @@ function scanRepo(reg, rootDir) {
   }
 
   for (const abs of files) {
+    if (skipAbs.has(path.resolve(abs))) continue;
     const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
     const kind = classifyFile(rel, cfg);
     if (!kind) continue;
@@ -573,23 +638,20 @@ function scanRepo(reg, rootDir) {
     } catch {
       continue;
     }
+    if (isGeneratedTraceFile(content)) continue;
 
-    // Track explicit DOM wiring & typed constants & @action/@rule annotations
+    // Track explicit DOM wiring, typed constants, and @action/@rule annotations
     for (const m of content.matchAll(domAttrRe)) {
       record(m[1], kind === "wireframe" ? "wireframe" : kind === "test" ? "test" : "ui", rel);
     }
     for (const m of content.matchAll(constRefRe)) {
       const id = constToId.get(m[1]) || m[1].replace(/_/g, "-");
       record(id, kind === "ui" ? "ui" : kind === "test" ? "test" : kind === "wireframe" ? "wireframe" : "code", rel);
-      // In TSX/JSX/Astro components, typed ACTIONS.* also counts as code wiring when paired with handlers
-      if (kind === "ui" && known.has(id)) {
-        hits.get(id).ui.add(rel);
-      }
     }
     for (const m of content.matchAll(tagCommentRe)) {
       record(m[1], kind === "test" ? "test" : kind === "wireframe" ? "wireframe" : "code", rel);
     }
-    // In tests, wireframes, and backend code, literal quoted IDs (e.g., test('SUB-A09: ...'), data-screen in JS template)
+    // In tests, wireframes, and code, literal quoted IDs (e.g. test('SUB-A09: ...'), wireframe templates)
     for (const m of content.matchAll(quotedIdRe)) {
       const id = m[1];
       if (known.has(id)) {
@@ -601,8 +663,8 @@ function scanRepo(reg, rootDir) {
   return { known, hits, orphans };
 }
 
-function evaluateReport(reg, rootDir, stageFilter) {
-  const { known, hits, orphans } = scanRepo(reg, rootDir);
+function evaluateReport(reg, rootDir, stageFilter, registryPath) {
+  const { known, hits, orphans } = scanRepo(reg, rootDir, registryPath);
   const rows = [];
   const retiredLeaks = [];
 
@@ -962,7 +1024,7 @@ function cmdCheck(flags) {
   }
   const rootDir = path.resolve(flags.root || process.cwd());
   const format = flags.format || "table";
-  const rep = evaluateReport(reg, rootDir, flags.stage || "");
+  const rep = evaluateReport(reg, rootDir, flags.stage || "", filePath);
 
   let output = "";
   if (format === "table") output = renderTable(rep);
@@ -1004,10 +1066,41 @@ function indexRegistry(reg) {
         screen: Array.isArray(item.screen) ? item.screen.join(",") : item.screen || "",
         status: item.status || "active",
         stage: item.stage || "default",
+        text: String(item.outcome || item.description || item.rule || "").trim(),
       });
     }
   }
   return map;
+}
+
+function gitRun(args, cwd) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function gitRefExists(ref, cwd) {
+  try {
+    gitRun(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveDefaultBaseRef(cwd) {
+  try {
+    const sym = gitRun(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd).trim();
+    if (sym && gitRefExists(sym, cwd)) return sym;
+  } catch {
+    // Fallback below
+  }
+  for (const candidate of ["origin/main", "origin/master", "main", "master"]) {
+    if (gitRefExists(candidate, cwd)) return candidate;
+  }
+  return "";
 }
 
 function cmdDiff(flags) {
@@ -1023,17 +1116,40 @@ function cmdDiff(flags) {
   if (flags["base-file"]) {
     baseReg = loadJson(path.resolve(flags["base-file"]));
   } else {
-    const baseRef = flags.base || "origin/main";
-    const rel = path.relative(process.cwd(), filePath).replace(/\\/g, "/");
+    const fileDir = path.dirname(filePath);
+    let repoTop;
     try {
-      const raw = execFileSync("git", ["show", `${baseRef}:${rel}`], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      baseReg = JSON.parse(raw);
+      repoTop = fs.realpathSync(gitRun(["rev-parse", "--show-toplevel"], fileDir).trim());
     } catch {
+      die(`diff requires a git repository (or pass --base-file FILE)`);
+    }
+    const baseRef = flags.base || resolveDefaultBaseRef(repoTop);
+    if (!baseRef) {
+      die("could not detect a default base branch; pass --base REF or --base-file FILE");
+    }
+    if (!gitRefExists(baseRef, repoTop)) {
+      die(`base ref '${baseRef}' does not resolve to a commit`);
+    }
+    const realFile = fs.realpathSync(filePath);
+    const rel = path.relative(repoTop, realFile).replace(/\\/g, "/");
+    if (rel.startsWith("../") || path.isAbsolute(rel)) {
+      die(`registry file '${filePath}' is outside git repository '${repoTop}'`);
+    }
+    const listed = gitRun(["ls-tree", baseRef, "--", rel], repoTop).trim();
+    if (!listed) {
       console.log(`PASS: ${rel} is new relative to ${baseRef}.`);
       return;
+    }
+    let raw;
+    try {
+      raw = gitRun(["show", `${baseRef}:${rel}`], repoTop);
+    } catch (err) {
+      die(`failed to read '${baseRef}:${rel}': ${err.message}`);
+    }
+    try {
+      baseReg = JSON.parse(raw);
+    } catch (err) {
+      die(`invalid JSON in '${baseRef}:${rel}': ${err.message}`);
     }
   }
 
@@ -1053,11 +1169,11 @@ function cmdDiff(flags) {
     if (h.kind !== b.kind || h.area !== b.area) {
       violations.push(`REASSIGNED ID '${id}': kind/area changed (${b.kind}/${b.area} -> ${h.kind}/${h.area}).`);
     }
-    if (b.status === "retired" && h.status === "active") {
-      violations.push(`RESURRECTED ID '${id}': retired IDs must not be reused; allocate a new ID.`);
+    if (b.status === "retired" && h.status !== "retired") {
+      violations.push(`RESURRECTED ID '${id}': retired IDs must stay retired (${b.status} -> ${h.status}); allocate a new ID.`);
     }
     if (b.status !== "retired" && h.status === "retired") retired.push(id);
-    else if (b.stage !== h.stage || b.screen !== h.screen || b.status !== h.status) changed.push(id);
+    else if (b.stage !== h.stage || b.screen !== h.screen || b.status !== h.status || b.text !== h.text) changed.push(id);
   }
 
   for (const id of headMap.keys()) {

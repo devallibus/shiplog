@@ -186,7 +186,7 @@ else
   check "diff blocks deleting a published ID" ok ok
 fi
 
-# Resurrecting a retired ID must fail
+# Resurrecting a retired ID (to active or deferred) must fail
 node -e '
 const fs = require("fs");
 const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -194,9 +194,72 @@ r.actions.find(a => a.id === "CALC-A06").status = "active";
 fs.writeFileSync(process.argv[2], JSON.stringify(r, null, 2));
 ' "$work/base.json" "$work/resurrected.json"
 if node "$cli" diff --file "$work/resurrected.json" --base-file "$work/base.json" >/dev/null 2>&1; then
-  check "diff blocks resurrecting a retired ID" "non-zero" "0"
+  check "diff blocks resurrecting a retired ID to active" "non-zero" "0"
 else
-  check "diff blocks resurrecting a retired ID" ok ok
+  check "diff blocks resurrecting a retired ID to active" ok ok
+fi
+
+node -e '
+const fs = require("fs");
+const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+r.actions.find(a => a.id === "CALC-A06").status = "deferred";
+fs.writeFileSync(process.argv[2], JSON.stringify(r, null, 2));
+' "$work/base.json" "$work/resurrected-def.json"
+if node "$cli" diff --file "$work/resurrected-def.json" --base-file "$work/base.json" >/dev/null 2>&1; then
+  check "diff blocks changing a retired ID to deferred" "non-zero" "0"
+else
+  check "diff blocks changing a retired ID to deferred" ok ok
+fi
+
+# Outcome text changes are surfaced in diff Updated output
+node -e '
+const fs = require("fs");
+const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+r.actions.find(a => a.id === "CALC-A01").outcome = "Updated outcome text";
+fs.writeFileSync(process.argv[2], JSON.stringify(r, null, 2));
+' "$work/base.json" "$work/outcome-changed.json"
+diff_out=$(node "$cli" diff --file "$work/outcome-changed.json" --base-file "$work/base.json")
+check "diff reports outcome text changes" "yes" "$(printf '%s' "$diff_out" | grep -q 'Updated:.*CALC-A01' && echo yes || echo no)"
+
+# 10. Regression tests for PR #172 review findings:
+# 10a. Overlay must never use innerHTML (XSS-safe DOM rendering)
+check "trace-overlay.js never uses innerHTML" "0" "$(grep -c 'innerHTML' "$work/public/trace-overlay.js" || true)"
+
+# 10b. Custom-named generated TS output (--out-ts src/trace.ts) must NOT hide Potemkin stubs
+node "$cli" gen --file "$proj/actions.json" --out-ts "$proj/src/trace.ts" >/dev/null
+sed -i.bak '/CALC-A06/d' "$proj/src/api/calc.ts"
+json_custom=$(node "$cli" check --file "$proj/actions.json" --root "$proj" --format json)
+custom_a03=$(node -e 'const r = JSON.parse(process.argv[1]); console.log(r.rows.find(x => x.id === "CALC-A03").state);' "$json_custom")
+check "custom --out-ts src/trace.ts does not hide POTEMKIN_STUB" "POTEMKIN_STUB" "$custom_a03"
+
+# 10c. Git diff fails closed on missing --base ref, works on master repo, and works from a subdirectory
+gitrepo="$work/git-diff-test"
+mkdir -p "$gitrepo/docs/actions" "$gitrepo/sub/dir"
+cp "$work/base.json" "$gitrepo/docs/actions/actions.json"
+(
+  cd "$gitrepo"
+  git init -b master >/dev/null 2>&1
+  git config user.email test@example.com
+  git config user.name Tester
+  git add docs/actions/actions.json
+  git commit -m "init registry" >/dev/null 2>&1
+)
+# Delete CALC-A02 in working tree
+cp "$work/deleted.json" "$gitrepo/docs/actions/actions.json"
+if (cd "$gitrepo" && node "$cli" diff --file docs/actions/actions.json --base nonexistent-ref >/dev/null 2>&1); then
+  check "diff fails closed on unknown --base ref" "non-zero" "0"
+else
+  check "diff fails closed on unknown --base ref" ok ok
+fi
+if (cd "$gitrepo" && node "$cli" diff --file docs/actions/actions.json >/dev/null 2>&1); then
+  check "diff auto-detects master branch and blocks deleted ID" "non-zero" "0"
+else
+  check "diff auto-detects master branch and blocks deleted ID" ok ok
+fi
+if (cd "$gitrepo/sub/dir" && node "$cli" diff --file ../../docs/actions/actions.json --base master >/dev/null 2>&1); then
+  check "diff works from a subdirectory and blocks deleted ID" "non-zero" "0"
+else
+  check "diff works from a subdirectory and blocks deleted ID" ok ok
 fi
 
 printf '%s passed, %s failed\n' "$pass" "$fail"

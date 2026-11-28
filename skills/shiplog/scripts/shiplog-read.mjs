@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR", "LOCAL"]);
+const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 function usage() {
   return `usage: node shiplog-read.mjs [-R OWNER/REPO] <command> [args]
@@ -48,15 +48,15 @@ function nz(s) {
   return s && s.length > 0 ? s : "-";
 }
 
-function isTrusted(assoc) {
-  return TRUSTED.has(String(assoc || "").toUpperCase());
+function isTrusted(assoc, localTrusted = false) {
+  return Boolean(localTrusted) || TRUSTED.has(String(assoc || "").toUpperCase());
 }
 
 function needNumber(val, label = "an issue or PR number") {
   if (!val || !/^[0-9]+$/.test(val)) {
     die(`expected ${label}, got '${val ?? ""}'`);
   }
-  return val;
+  return val.replace(/^0+(?=[0-9])/, "");
 }
 
 function parseLimit(val, max) {
@@ -274,14 +274,14 @@ function formatLabels(labels) {
   return names.length ? names.join(",") : "-";
 }
 
-function formatWho(author, assoc) {
-  const tr = isTrusted(assoc);
+function formatWho(author, assoc, localTrusted = false) {
+  const tr = isTrusted(assoc, localTrusted);
   return `${author} (${assoc}${tr ? "" : ", untrusted"})`;
 }
 
 function formatIndexRow(rec) {
   const parsed = parseBody(rec.body);
-  const tr = isTrusted(rec.assoc);
+  const tr = isTrusted(rec.assoc, rec.localTrusted);
   return [
     rec.number,
     rec.type,
@@ -311,11 +311,11 @@ function localBranchesForIssue(num) {
 function formatShow(rec, comments, localBranches = []) {
   const out = [];
   const p = parseBody(rec.body);
-  const tr = isTrusted(rec.assoc);
+  const tr = isTrusted(rec.assoc, rec.localTrusted);
 
   out.push(`#${rec.number} ${rec.type} ${rec.state}: ${oneLine(rec.title)}`);
   out.push(`url: ${rec.url}`);
-  out.push(`author: ${formatWho(rec.author, rec.assoc)}`);
+  out.push(`author: ${formatWho(rec.author, rec.assoc, rec.localTrusted)}`);
   out.push(`labels: ${nz(rec.labels)}`);
   const scopeNote = p.tasks === "-" ? "" : p.secseen ? " (computed from the Tasks section)" : " (computed from the whole body)";
   out.push(`tasks: ${p.tasks}${scopeNote}`);
@@ -395,14 +395,14 @@ function formatSource(comments, sel, includeUntrusted) {
         ? cp.kind === "source"
         : c.url === sel || (/^[0-9]+$/.test(sel) && new RegExp(`issuecomment-${sel}$`).test(c.url));
     if (!want) continue;
-    const tr = isTrusted(c.assoc);
+    const tr = isTrusted(c.assoc, c.localTrusted);
     if (!tr && !includeUntrusted) {
       skipped++;
       continue;
     }
     hits++;
     const tag = tr ? "" : " UNTRUSTED: not a project record";
-    out.push(`==> ${c.url} ${c.date} ${formatWho(c.author, c.assoc)}${tag}`);
+    out.push(`==> ${c.url} ${c.date} ${formatWho(c.author, c.assoc, c.localTrusted)}${tag}`);
     const bodyText = cp.text.endsWith("\n") ? cp.text.slice(0, -1) : cp.text;
     if (bodyText.length) out.push(bodyText);
   }
@@ -540,7 +540,7 @@ function cmdSource(repo, args) {
     else if (!pick) pick = a;
     else die("usage: source N [comment-URL|ID] [--include-untrusted]");
   }
-  needNumber(num);
+  num = needNumber(num);
   const slug = ensureGh(repo);
   if (pick) {
     const m = pick.match(/issuecomment-([0-9]+)/);
@@ -655,6 +655,7 @@ function cmdParseFile(args) {
         state: "-",
         author: "-",
         assoc: "LOCAL",
+        localTrusted: true,
         url: "-",
         labels: "-",
         title: "-",
@@ -670,6 +671,7 @@ function cmdParseFile(args) {
           state: "-",
           author: "-",
           assoc: "LOCAL",
+          localTrusted: true,
           url: "-",
           labels: "-",
           title: "-",
@@ -681,7 +683,7 @@ function cmdParseFile(args) {
   } else if (mode === "source") {
     console.log(
       formatSource(
-        [{ url: "-", date: "-", author: "-", assoc: "LOCAL", body: raw }],
+        [{ url: "-", date: "-", author: "-", assoc: "LOCAL", localTrusted: true, body: raw }],
         sel,
         incl === "1"
       )
