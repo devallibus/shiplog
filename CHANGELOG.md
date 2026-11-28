@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0
+
+Modular core, cross-platform Node reader, and opt-in companion skills including aerospace-style traceability ([#171](https://github.com/devallibus/shiplog/issues/171)).
+
+### Changed
+
+- Consolidated core `skills/shiplog/` from 22 markdown files down to 4 cohesive files (`SKILL.md`, `references/records.md`, `references/workflow.md`, `references/retrieval.md`), eliminating multi-hop lookup chains and aligning command entry points.
+- Replaced Bash/awk `skills/shiplog/scripts/shiplog-read.sh` with zero-dependency cross-platform Node.js CLI `skills/shiplog/scripts/shiplog-read.mjs` (resolves Windows PowerShell/WSL path failures from [#170](https://github.com/devallibus/shiplog/issues/170) and macOS Bash 3.2 drift).
+- `shiplog-read.mjs show N` now surfaces linked issue/PR references (`Closes`/`Addresses`/`owner/repo#N`) and matching local git branches; `search` now reports author trust and a single-line match snippet for trusted hits ([#168](https://github.com/devallibus/shiplog/issues/168)).
+- Added explicit off-the-record privacy redaction (`[omitted at user's request]` + public-repo boundary check), optional visual/outcome proof in PRs, native runtime tool preference (T3/MCP worktrees and trackers), Git `docs/decisions/` guidance, and cross-repo `owner/repo#N` linking.
+- Updated `commands/shiplog/hunt.md`, `lookup.md`, `resume.md`, `start.md`, and `trace.md` `allowed-tools` to include `Bash(node:*)`.
+- Extended `tests/docs/run.sh` to lint every self-contained skill under `skills/*/` and validate `.mjs` syntax with `node --check`.
+
+### Added
+
+- `skills/shiplog-review/`: Opt-in companion skill for independent PR reviews, author trailers, and the `shiplog/review-gate` CI check.
+- `skills/shiplog-waves/`: Opt-in companion skill for parallel multi-agent / multi-model wave orchestration with native runtime worktrees and strict file ownership.
+- `skills/shiplog-trace/` + `/shiplog:trace` (`commands/shiplog/trace.md`) + `skills/shiplog-trace/scripts/shiplog-trace.mjs` + `tests/trace/run.sh`: Opt-in aerospace-style Screen (`AREA-Sxx`), Action (`AREA-Axx`), and Rule (`AREA-Rxx`) traceability toolkit (`init`, `gen`, `check`, `diff`) with typed TypeScript constants, live `?codes=1` browser overlay, Potemkin UI stub detection, immutability diff gate, and interactive HTML coverage matrix.
+
+### Removed
+
+- Removed unused core extensions: model-tier routing (`models.md`, `references/model-routing.md`, `commands/shiplog/models.md`, `.shiplog/routing.md`), `references/verification-profiles.md`, and `references/quiet-logging.md`. Moved the handoff template into `references/records.md` and merged optional lifecycle labels into `references/retrieval.md`.
+
 ## 0.6.1
 
 ### Fixed

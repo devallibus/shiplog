@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shiplog review gate. Policy: skills/shiplog/references/closure-and-review.md
+# shiplog review gate. Policy: skills/shiplog-review/references/policy.md
 #
 # Mode comes from .shiplog/review.md (`review: project` | `review: cross-model`).
 #   project      -> no shiplog gate; exit 0. The repository's own rules apply.

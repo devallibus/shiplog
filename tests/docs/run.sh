@@ -1,31 +1,27 @@
 #!/usr/bin/env bash
-# Offline documentation lint for the shiplog skill and plugin commands.
+# Offline documentation lint for all shiplog skills and plugin commands.
 #
-# Keeps the "one tree" rule true: every procedure lives under skills/shiplog/,
-# links resolve inside that directory, and commands/shiplog/*.md stay thin
-# entry points into it. Bash plus POSIX tools only (no jq, no node).
+# Enforces self-contained skills under skills/<name>/: every link stays inside
+# its own skill directory, every file is reachable from that skill's SKILL.md,
+# and commands/shiplog/*.md remain thin wrappers.
 #
 # Usage:
 #   bash tests/docs/run.sh              lint the repository
-#   bash tests/docs/run.sh --self-test  prove the checks fail
-#                                       on tests/docs/fixtures/broken and pass on fixtures/clean
+#   bash tests/docs/run.sh --self-test  prove the checks fail on fixtures/broken
+#                                       and pass on fixtures/clean
 
 set -u
 
-# Budgets. Adjust here if a limit proves wrong for a file.
-MAX_SKILL_WORDS=800     # skills/shiplog/SKILL.md
-MAX_FILE_WORDS=700      # any other .md under skills/shiplog/
+# Budgets (tuned for cohesive 1-hop playbooks without bloat).
+MAX_SKILL_WORDS=750     # any skills/<name>/SKILL.md
+MAX_FILE_WORDS=1050     # any other .md under skills/<name>/
 MAX_COMMAND_LINES=20    # each commands/shiplog/*.md
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-SKILL_DIR=skills/shiplog
 
 FAILURES=0
 
-# Prints "<line>\t<resolved path>\t<raw target>" for every relative markdown
-# link in a file. Skips fenced code blocks, inline code, URLs with a scheme,
-# and pure #anchors. Resolved paths are normalized and relative to the root.
 LINK_AWK='
 function norm(p,   n, a, i, k, out, res) {
   n = split(p, a, "/"); k = 0
@@ -62,6 +58,15 @@ links_in() { # <root> <file relative to root>
   awk -v dir="$(dirname "$2")" "$LINK_AWK" "$1/$2"
 }
 
+skill_dirs() { # <root>; prints relative paths like skills/shiplog
+  local root=$1 d
+  for d in "$root"/skills/*; do
+    [ -d "$d" ] || continue
+    [ -f "$d/SKILL.md" ] || continue
+    printf '%s\n' "${d#"$root"/}"
+  done | sort
+}
+
 report() { # <status> <name> <detail file>
   if [ "$1" -eq 0 ]; then
     echo "PASS: $2"
@@ -73,9 +78,6 @@ report() { # <status> <name> <detail file>
 }
 
 TMP=$(mktemp -d 2>/dev/null || mktemp -d -t shiplogdocs)
-# The suite must reach its final summary. COMPLETED is set just before it; if
-# the script ends any other way (a shell error, an early exit) the exit status
-# is forced non-zero so a truncated run can never look green.
 COMPLETED=0
 finish_trap() {
   local status=$?
@@ -87,66 +89,66 @@ finish_trap() {
 }
 trap finish_trap EXIT
 
-# --- checks that take a root, so the self-test can point them at fixtures ---
+# --- checks that take a root (reused by --self-test) ---
 
-check_links() { # <root>; prints failures, returns 1 on any
-  local root=$1 f ln path raw rc=0
-  while IFS= read -r f; do
-    f=${f#"$root"/}
-    while IFS="$(printf '\t')" read -r ln path raw; do
-      case $path in
-        "$SKILL_DIR"/*)
-          [ -f "$root/$path" ] || { echo "$f:$ln: missing link target ($raw)"; rc=1; } ;;
-        *)
-          echo "$f:$ln: link leaves $SKILL_DIR/ ($raw)"; rc=1 ;;
-      esac
-    done < <(links_in "$root" "$f")
-  done < <(find "$root/$SKILL_DIR" -type f -name '*.md' | sort)
+check_links() { # <root>; every relative link in a skill stays inside that skill dir
+  local root=$1 sdir f ln path raw rc=0
+  while IFS= read -r sdir; do
+    while IFS= read -r f; do
+      f=${f#"$root"/}
+      while IFS="$(printf '\t')" read -r ln path raw; do
+        case $path in
+          "$sdir"/*)
+            [ -f "$root/$path" ] || { echo "$f:$ln: missing link target ($raw)"; rc=1; } ;;
+          *)
+            echo "$f:$ln: link leaves $sdir/ ($raw)"; rc=1 ;;
+        esac
+      done < <(links_in "$root" "$f")
+    done < <(find "$root/$sdir" -type f -name '*.md' | sort)
+  done < <(skill_dirs "$root")
   return $rc
 }
 
-check_orphans() { # <root>; files not reachable from SKILL.md
-  local root=$1 rc=0 f ln path raw i=0 rel nl snapshot
-  # bash 3.2 has no associative arrays: seen is a newline-delimited string
-  # that always starts and ends with a newline, matched with case.
+check_orphans() { # <root>; every file under each skill dir is reachable from its SKILL.md
+  local root=$1 rc=0 sdir f ln path raw i rel nl snapshot
   nl=$(printf '\n_'); nl=${nl%_}
-  local seen="$nl$SKILL_DIR/SKILL.md$nl"
-  local queue=("$SKILL_DIR/SKILL.md")
-  while [ $i -lt ${#queue[@]} ]; do
-    f=${queue[$i]}; i=$((i + 1))
-    [ -f "$root/$f" ] || continue
-    while IFS="$(printf '\t')" read -r ln path raw; do
-      [ -f "$root/$path" ] || continue
-      case $seen in *"$nl$path$nl"*) continue ;; esac
-      seen="$seen$path$nl"
-      case $path in *.md) queue+=("$path") ;; esac
-    done < <(links_in "$root" "$f")
-  done
-  # Scripts are invoked from code blocks rather than linked, so a non-markdown
-  # file also counts as reachable when a reachable page names its path
-  # relative to the skill directory (for example scripts/shiplog-read.sh).
-  while IFS= read -r f; do
-    f=${f#"$root"/}
-    case $seen in *"$nl$f$nl"*) continue ;; esac
-    rel=${f#"$SKILL_DIR"/}
-    case $f in
-      *.md) ;;
-      *)
-        snapshot=$seen
-        while IFS= read -r path; do
-          case $path in *.md) ;; *) continue ;; esac
-          if grep -qF "$rel" "$root/$path"; then seen="$seen$f$nl"; break; fi
-        done <<EOF
+  while IFS= read -r sdir; do
+    local seen="$nl$sdir/SKILL.md$nl"
+    local queue=("$sdir/SKILL.md")
+    i=0
+    while [ $i -lt ${#queue[@]} ]; do
+      f=${queue[$i]}; i=$((i + 1))
+      [ -f "$root/$f" ] || continue
+      while IFS="$(printf '\t')" read -r ln path raw; do
+        [ -f "$root/$path" ] || continue
+        case $seen in *"$nl$path$nl"*) continue ;; esac
+        seen="$seen$path$nl"
+        case $path in *.md) queue+=("$path") ;; esac
+      done < <(links_in "$root" "$f")
+    done
+    while IFS= read -r f; do
+      f=${f#"$root"/}
+      case $seen in *"$nl$f$nl"*) continue ;; esac
+      rel=${f#"$sdir"/}
+      case $f in
+        *.md) ;;
+        *)
+          snapshot=$seen
+          while IFS= read -r path; do
+            case $path in *.md) ;; *) continue ;; esac
+            if grep -qF "$rel" "$root/$path"; then seen="$seen$f$nl"; break; fi
+          done <<EOF
 $snapshot
 EOF
-        ;;
-    esac
-    case $seen in *"$nl$f$nl"*) ;; *) echo "$f: not reachable from $SKILL_DIR/SKILL.md"; rc=1 ;; esac
-  done < <(find "$root/$SKILL_DIR" -type f | sort)
+          ;;
+      esac
+      case $seen in *"$nl$f$nl"*) ;; *) echo "$f: not reachable from $sdir/SKILL.md"; rc=1 ;; esac
+    done < <(find "$root/$sdir" -type f | sort)
+  done < <(skill_dirs "$root")
   return $rc
 }
 
-check_root_links() { # <root>; relative links in the front-door files resolve in the repo
+check_root_links() { # <root>
   local root=$1 f ln path raw rc=0
   for f in README.md CONTRIBUTING.md CHANGELOG.md; do
     [ -f "$root/$f" ] || continue
@@ -160,13 +162,12 @@ check_root_links() { # <root>; relative links in the front-door files resolve in
   return $rc
 }
 
-check_changelog_version() { # <root>; CHANGELOG.md has a heading for plugin.json's version
+check_changelog_version() { # <root>
   local root=$1 version
   version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$root/.claude-plugin/plugin.json" 2>/dev/null | sed -n 1p)
   [ -n "$version" ] || { echo ".claude-plugin/plugin.json: no version field"; return 1; }
   [ -f "$root/CHANGELOG.md" ] || { echo "CHANGELOG.md: missing"; return 1; }
-  # Accept "## 0.6.0", "## [0.6.0]", "## v0.6.0", optionally followed by a date.
   if ! tr -d '\r' < "$root/CHANGELOG.md" | awk -v v="$version" '
       /^##[ \t]/ { h = $2; gsub(/[][]/, "", h); sub(/^v/, "", h); if (h == v) found = 1 }
       END { exit found ? 0 : 1 }'; then
@@ -174,7 +175,7 @@ check_changelog_version() { # <root>; CHANGELOG.md has a heading for plugin.json
   fi
 }
 
-check_readme_commands() { # <root>; README names every command, and only real ones
+check_readme_commands() { # <root>
   local root=$1 rc=0 name f
   [ -f "$root/README.md" ] || { echo "README.md: missing"; return 1; }
   for name in $(grep -oE '/shiplog:[a-z0-9][a-z0-9-]*' "$root/README.md" | sed 's|^/shiplog:||' | sort -u); do
@@ -201,7 +202,7 @@ check_commands_path() {
 }
 
 check_command_files() {
-  local rc=0 f rel lines refs target
+  local rc=0 f rel lines refs ref target count
   for f in "$REPO"/commands/shiplog/*.md; do
     [ -f "$f" ] || continue
     rel=${f#"$REPO"/}
@@ -216,46 +217,46 @@ check_command_files() {
     if [ "$lines" -gt "$MAX_COMMAND_LINES" ]; then
       echo "$rel: $lines lines (max $MAX_COMMAND_LINES)"; rc=1
     fi
-    refs=$(grep -oE '\$\{CLAUDE_PLUGIN_ROOT\}/skills/shiplog/[A-Za-z0-9_./-]+\.md' "$f" | sort -u)
-    if [ "$(printf '%s' "$refs" | grep -c .)" -ne 1 ]; then
-      echo "$rel: must reference exactly one \${CLAUDE_PLUGIN_ROOT}/skills/shiplog/<file>.md (found: ${refs:-none})" | tr '\n' ' '
-      echo; rc=1
+    refs=$(grep -oE '\$\{CLAUDE_PLUGIN_ROOT\}/skills/[A-Za-z0-9_./-]+\.(md|mjs|sh)' "$f" | sort -u)
+    count=$(printf '%s' "$refs" | grep -c . || true)
+    if [ "$count" -lt 1 ]; then
+      echo "$rel: must reference at least one \${CLAUDE_PLUGIN_ROOT}/skills/<skill>/... file"; rc=1
       continue
     fi
-    target=${refs#'${CLAUDE_PLUGIN_ROOT}/'}
-    [ -f "$REPO/$target" ] || { echo "$rel: referenced procedure $target does not exist"; rc=1; }
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      target=${ref#'${CLAUDE_PLUGIN_ROOT}/'}
+      [ -f "$REPO/$target" ] || { echo "$rel: referenced path $target does not exist"; rc=1; }
+    done <<EOF
+$refs
+EOF
   done
   return $rc
 }
 
 check_word_budget() {
-  local rc=0 f rel words limit
-  if ! awk '{ sub(/\r$/, "") }
-            NR == 1 { if ($0 != "---") exit 1; next }
-            $0 == "---" { exit (n && d) ? 0 : 1 }
-            /^name:[ \t]*[^ \t]/ { n = 1 }
-            /^description:[ \t]*[^ \t]/ { d = 1 }
-            END { if (NR < 2) exit 1 }' "$REPO/$SKILL_DIR/SKILL.md"; then
-    echo "$SKILL_DIR/SKILL.md:1: frontmatter needs name and description"; rc=1
-  fi
+  local rc=0 sdir f rel words limit
   printf '%-8s %-6s %s\n' words limit file > "$TMP/table"
-  while IFS= read -r f; do
-    rel=${f#"$REPO"/}
-    words=$(wc -w < "$f" | tr -d ' ')
-    if [ "$rel" = "$SKILL_DIR/SKILL.md" ]; then limit=$MAX_SKILL_WORDS; else limit=$MAX_FILE_WORDS; fi
-    printf '%-8s %-6s %s\n' "$words" "$limit" "$rel" >> "$TMP/table"
-    if [ "$words" -gt "$limit" ]; then echo "$rel: $words words (max $limit)"; rc=1; fi
-  done < <(find "$REPO/$SKILL_DIR" -type f -name '*.md' | sort)
+  while IFS= read -r sdir; do
+    if ! awk '{ sub(/\r$/, "") }
+              NR == 1 { if ($0 != "---") exit 1; next }
+              $0 == "---" { exit (n && d) ? 0 : 1 }
+              /^name:[ \t]*[^ \t]/ { n = 1 }
+              /^description:[ \t]*[^ \t]/ { d = 1 }
+              END { if (NR < 2) exit 1 }' "$REPO/$sdir/SKILL.md"; then
+      echo "$sdir/SKILL.md:1: frontmatter needs name and description"; rc=1
+    fi
+    while IFS= read -r f; do
+      rel=${f#"$REPO"/}
+      words=$(wc -w < "$f" | tr -d ' ')
+      if [ "$rel" = "$sdir/SKILL.md" ]; then limit=$MAX_SKILL_WORDS; else limit=$MAX_FILE_WORDS; fi
+      printf '%-8s %-6s %s\n' "$words" "$limit" "$rel" >> "$TMP/table"
+      if [ "$words" -gt "$limit" ]; then echo "$rel: $words words (max $limit)"; rc=1; fi
+    done < <(find "$REPO/$sdir" -type f -name '*.md' | sort)
+  done < <(skill_dirs "$REPO")
   return $rc
 }
 
-# Legacy strings are banned everywhere. A legacy skill reference is
-# "shiplog:<lowercase-word>" (pattern from outside contributor PR #165). Not a
-# reference: the envelope opener "<!-- shiplog:", "shiplog:" followed by
-# whitespace or end of line, labels "shiplog/...", slash commands
-# "/shiplog:<name>", and URLs. Hard-coded model names are banned in
-# policy prose but allowed inside fenced example blocks, where provenance
-# examples such as "Authored-by: <family>/<version>" need a concrete value.
 BANNED_AWK='
 { sub(/\r$/, ""); l = tolower($0) }
 /^[ \t]*(```|~~~)/ { infence = !infence }
@@ -290,37 +291,35 @@ check_banned() { # <root>
   [ ! -s "$TMP/banned" ]
 }
 
-check_shell_syntax() {
-  local rc=0 d f
-  for d in "$REPO/$SKILL_DIR/scripts" "$REPO/.github/scripts"; do
-    [ -d "$d" ] || continue
+check_script_syntax() {
+  local rc=0 f
+  while IFS= read -r f; do
+    if ! bash -n "$f" 2> "$TMP/syntax"; then
+      echo "${f#"$REPO"/}: bash -n failed"; sed 's/^/  /' "$TMP/syntax"; rc=1
+    fi
+  done < <(find "$REPO/skills" "$REPO/.github/scripts" -type f -name '*.sh' 2>/dev/null | sort)
+  if command -v node >/dev/null 2>&1; then
     while IFS= read -r f; do
-      case $f in
-        *.sh) ;;
-        *) head -n 1 "$f" | grep -qE '^#!.*[/ ](ba)?sh([^a-z]|$)' || continue ;;
-      esac
-      if ! bash -n "$f" 2> "$TMP/syntax"; then
-        echo "${f#"$REPO"/}: bash -n failed"; sed 's/^/  /' "$TMP/syntax"; rc=1
+      if ! node --check "$f" 2> "$TMP/syntax"; then
+        echo "${f#"$REPO"/}: node --check failed"; sed 's/^/  /' "$TMP/syntax"; rc=1
       fi
-    done < <(find "$d" -type f | sort)
-  done
+    done < <(find "$REPO/skills" "$REPO/.github/scripts" -type f \( -name '*.mjs' -o -name '*.js' \) 2>/dev/null | sort)
+  fi
   return $rc
 }
 
-run_check() { # <name> <function> [args]
+run_check() {
   local name=$1; shift
   "$@" > "$TMP/out" 2>&1
   report $? "$name" "$TMP/out"
 }
 
-# --- self-test ---
-
-expect() { # <description> <condition result 0|1>
+expect() {
   if [ "$2" -eq 0 ]; then echo "PASS: self-test: $1"; else echo "FAIL: self-test: $1"; FAILURES=$((FAILURES + 1)); fi
 }
 
 self_test() {
-  local broken="$HERE/fixtures/broken" clean="$HERE/fixtures/clean" out
+  local broken="$HERE/fixtures/broken" clean="$HERE/fixtures/clean" out rc
   out=$(check_links "$broken"); rc=$?
   echo "--- check_links on fixtures/broken:"; printf '%s\n' "$out" | sed 's/^/  /'
   expect "link check fails on broken tree" $([ $rc -ne 0 ]; echo $?)
@@ -383,14 +382,14 @@ self_test() {
 if [ "${1:-}" = "--self-test" ]; then
   self_test
 else
-  run_check "relative links resolve inside $SKILL_DIR/" check_links "$REPO"
+  run_check "relative links resolve inside each skills/<name>/" check_links "$REPO"
   run_check "skills/ never points at commands/" check_commands_path
-  run_check "commands are thin entry points into the skill" check_command_files
+  run_check "commands are thin entry points into skills/" check_command_files
   run_check "SKILL.md frontmatter and word budgets" check_word_budget
   sed 's/^/  /' "$TMP/table"
   run_check "no banned legacy strings or hard-coded model names" check_banned "$REPO"
-  run_check "every file under $SKILL_DIR/ is reachable from SKILL.md" check_orphans "$REPO"
-  run_check "shell scripts pass bash -n" check_shell_syntax
+  run_check "every file under each skill dir is reachable from its SKILL.md" check_orphans "$REPO"
+  run_check "shell and JS scripts pass syntax checks" check_script_syntax
   run_check "relative links in README, CONTRIBUTING and CHANGELOG resolve" check_root_links "$REPO"
   run_check "CHANGELOG.md has a heading for the plugin.json version" check_changelog_version "$REPO"
   run_check "README and commands/shiplog/ name the same commands" check_readme_commands "$REPO"

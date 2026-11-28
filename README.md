@@ -1,123 +1,80 @@
 # shiplog
 
-**shiplog** keeps a project's discussion, decisions, and work context in GitHub issues and PRs, so you can recall what you said and the next agent session can pick up the work. It is a skill (plain markdown instructions) for Claude Code, Codex, and Cursor, for people who plan and build with coding agents and want that history to outlive the chat window.
+**shiplog** preserves project discussion, decisions, and work context in GitHub issues and PRs so you can recall what you said and any next agent session can pick up the work cleanly. It ships as a small 4-file core skill plus three optional companion skills for Claude Code, Codex, Antigravity, and Cursor.
 
 ## Install
 
+Install the core skill alone, or add any optional companion skill:
+
 ```bash
 npx skills add devallibus/shiplog --skill shiplog
+npx skills add devallibus/shiplog --skill shiplog-review   # optional: cross-model PR gate
+npx skills add devallibus/shiplog --skill shiplog-waves    # optional: parallel multi-agent waves
+npx skills add devallibus/shiplog --skill shiplog-trace    # optional: aerospace-style action codes
 ```
 
-The skill directory is self-contained: a skill-only install has every procedure it needs. Add `--agent claude-code`, `--agent codex`, or `--agent cursor` to target one agent; run `npx skills update` to refresh.
+Each directory under `skills/` is self-contained. Run `npx skills update` to refresh.
 
-As a Claude Code plugin, which also adds the slash commands `/shiplog:plan`, `/shiplog:start`, `/shiplog:capture`, `/shiplog:commit`, `/shiplog:pr`, `/shiplog:lookup`, `/shiplog:hunt`, `/shiplog:resume`, `/shiplog:review`, and `/shiplog:models`:
+As a Claude Code plugin, which installs all skills plus the slash commands `/shiplog:plan`, `/shiplog:start`, `/shiplog:capture`, `/shiplog:commit`, `/shiplog:pr`, `/shiplog:lookup`, `/shiplog:hunt`, `/shiplog:resume`, `/shiplog:review`, and `/shiplog:trace`:
 
 ```bash
 /plugin marketplace add devallibus/shiplog
 /plugin install shiplog@shiplog
 ```
 
-From a local checkout: `claude --plugin-dir .`. The slash commands are short entry points to the same procedures in [`skills/shiplog/`](skills/shiplog/SKILL.md); plain requests ("save this idea", "resume #42") work without them.
+From a local checkout: `claude --plugin-dir .`. Slash commands are thin wrappers over [`skills/shiplog/`](skills/shiplog/SKILL.md) and its companion skills; plain natural language works without them.
 
-## What you get: three records
+## Core skill: three records, four files
 
-**1. The original discussion, verbatim.** Your messages are copied in order, unedited, with who said them and who recorded them. Rejected ideas and doubts stay in. Corrections are added as new entries; earlier wording is never rewritten. A source entry, posted as an issue comment:
-
-````markdown
-<!-- shiplog:
-kind: source
-summary: User wants their own words kept, not only a summary.
--->
-Source: Codex session, messages 2-3. Recorded by: assistant.
-Coverage: available messages only.
-
-### Message 2
-Speaker: user
-
-```text
-but i wouldn't want to lose the things i said as a human, you know
-```
-````
-
-**2. One current summary** in the tracking issue body: goal, current decisions (each linked to its source entry), tasks, checks, and next action. It is edited when facts change, not appended to.
-
-```markdown
-<!-- shiplog:
-kind: state
-summary: Simplify the skill while keeping the user's original words.
--->
-## Goal
-A small core that preserves human discussion and compact retrieval.
-## Current decisions
-- Routing stays as an option, off by default ([source](#issuecomment-...)).
-## Tasks
-- [x] T1: Capture discussion verbatim
-- [ ] T2: Make resume read the summary first
-## Next action
-Implement T2.
-```
-
-**3. A small retrieval index.** New records start with the short `<!-- shiplog: -->` envelope shown above. The helper [`skills/shiplog/scripts/shiplog-read.sh`](skills/shiplog/scripts/shiplog-read.sh) returns those compact fields first, and full text only when the question needs it:
+1. **Original discussion (`kind: source`):** Verbatim human messages in order, with rejected ideas, doubts, and explicit `[omitted at user's request]` privacy redactions. Corrections are appended with `Corrects: URL`, never rewritten.
+2. **One current summary (`kind: state`):** Editable tracking issue body (goal, current decisions linked to source comments, tasks, checks, next action). Settled specs and long research live in git under `docs/decisions/` and `docs/research/`, linked from the issue.
+3. **Compact retrieval index (`<!-- shiplog: -->`):** Short `kind` and `summary` header parsed locally by the zero-dependency cross-platform Node CLI [`skills/shiplog/scripts/shiplog-read.mjs`](skills/shiplog/scripts/shiplog-read.mjs):
 
 ```bash
-shiplog-read.sh index           # one line per open issue and PR: kind, tasks, labels, title, summary
-shiplog-read.sh show 42         # #42's envelope, computed tasks, open tasks, one line per enveloped comment
-shiplog-read.sh source 42       # exact text of the `kind: source` comments on #42
-shiplog-read.sh search "auth"   # matching issues, PRs, and local commits, one line each
+node skills/shiplog/scripts/shiplog-read.mjs index           # open issues & PRs, one line each
+node skills/shiplog/scripts/shiplog-read.mjs show 42         # envelope, computed tasks, linked refs/branches, comment index
+node skills/shiplog/scripts/shiplog-read.mjs source 42       # exact verbatim text of trusted `kind: source` comments
+node skills/shiplog/scripts/shiplog-read.mjs search "auth"   # matching issues, PRs (with trust + snippet), and commits
 ```
 
-Add `-R OWNER/REPO` before the command to read another repository. Task counts are computed from the checkboxes; no copies of derived state are stored. Only records from accounts GitHub marks as OWNER, MEMBER, or COLLABORATOR count as project records; envelopes from anyone else are shown as untrusted, with author and link only. Byte and API-call measurements for the helper are in [`tests/reader/MEASUREMENTS.md`](tests/reader/MEASUREMENTS.md).
+Add `-R OWNER/REPO` to query another repository. Task counts are computed from checkboxes, and only records from `OWNER`, `MEMBER`, or `COLLABORATOR` accounts count as project records. Runs identically on Windows PowerShell, macOS, and Linux with no Bash/WSL quirks.
 
-## A day with it
+Core layout (1-hop maximum):
+- [`skills/shiplog/SKILL.md`](skills/shiplog/SKILL.md) — core rules and routing table
+- [`skills/shiplog/references/records.md`](skills/shiplog/references/records.md) — envelopes, source/summary/handoff/PR templates, shell-safe writes
+- [`skills/shiplog/references/workflow.md`](skills/shiplog/references/workflow.md) — plan, start, capture, discovery, commit, PR (with visual proof), resume
+- [`skills/shiplog/references/retrieval.md`](skills/shiplog/references/retrieval.md) — hunt, lookup, reader CLI, optional lifecycle labels
 
-1. "Save this idea": the discussion becomes an issue with a source entry. No branch needed.
-2. "Work on #42": the agent reads the summary, checks the real branch and diff, and starts a branch.
-3. At checkpoints and before a handoff, new discussion and decisions are captured and the summary updated.
-4. Commits follow your convention; `fix(#42): ...` helps lookup. No comment per commit.
-5. The PR describes the final change, its checks and limits, and links the discussion.
-6. Next week, "what did I say about auth?" or "resume #42" reads the index, then the source text.
+## Companion skills (opt-in)
 
-No mandatory session announcements, and no mandatory model signatures on routine notes.
-
-## Options (all off by default)
-
-| Option | What it does | Turn it on |
+| Skill | Purpose | Key files |
 |---|---|---|
-| Model-tier routing | Suggests a model tier at phase changes: `off`, `warn` (banner), or `confirm` (ask first). Advisory only. | `/shiplog:models` or `.shiplog/routing.md` |
-| Cross-model review | A GitHub Action sets the commit status `shiplog/review-gate` on the PR head: it passes when a collaborator's review names that commit and declares a model other than every code author. It enforces only once you make it a required status check. | [`.shiplog/review.md`](.shiplog/review.md) and [`review-gate.yml`](.github/workflows/review-gate.yml); see [closure-and-review.md](skills/shiplog/references/closure-and-review.md) |
-| Verification profiles | Project or issue test policies such as `tests` or `behavior`. | `.shiplog/verification.md`; see [profiles](skills/shiplog/references/verification-profiles.md) |
-| Lifecycle labels | `shiplog/ready`, `shiplog/in-progress`, `shiplog/needs-review`. | See [labels.md](skills/shiplog/references/labels.md) |
-| Quiet logging | Keeps the work log on a separate branch, off the PR. | `.shiplog/logging.md`; see [quiet-logging.md](skills/shiplog/references/quiet-logging.md) |
+| **shiplog-review** | Independent PR reviews, commit author trailers, and the `shiplog/review-gate` CI check (`review: cross-model`). | [`skills/shiplog-review/SKILL.md`](skills/shiplog-review/SKILL.md), [`.github/workflows/review-gate.yml`](.github/workflows/review-gate.yml), [`.shiplog/review.md`](.shiplog/review.md) |
+| **shiplog-waves** | Multi-agent / multi-provider wave orchestration (native T3/runtime worktrees, one writer per file, settling threads, cross-repo `owner/repo#N`). | [`skills/shiplog-waves/SKILL.md`](skills/shiplog-waves/SKILL.md) |
+| **shiplog-trace** | Aerospace-style immutable Screen (`AREA-Sxx`), Action (`AREA-Axx`), and Rule (`AREA-Rxx`) codes wired into typed constants, live `?codes=1` browser overlays, and an automated coverage matrix that catches Potemkin UI stubs and deleted IDs. | [`skills/shiplog-trace/SKILL.md`](skills/shiplog-trace/SKILL.md), [`skills/shiplog-trace/scripts/shiplog-trace.mjs`](skills/shiplog-trace/scripts/shiplog-trace.mjs) |
 
-Files under `.shiplog/` are project settings the skill reads. They are not commands and are not used to discover commands.
+### Quick start: `shiplog-trace`
 
-Without the review option, **shiplog** follows the review your repository already uses: native GitHub reviews, Codex review, or a human.
+```bash
+node skills/shiplog-trace/scripts/shiplog-trace.mjs init
+node skills/shiplog-trace/scripts/shiplog-trace.mjs gen --file actions.json
+node skills/shiplog-trace/scripts/shiplog-trace.mjs check --file actions.json --format html --out trace-matrix.html
+node skills/shiplog-trace/scripts/shiplog-trace.mjs diff --file actions.json --base origin/main
+```
 
-## What it does not do
-
-- It cannot capture messages the runtime does not show the agent. Known gaps are recorded, not reconstructed.
-- Model identity on a review is declared, not proven. The check confirms a review covers the head commit; it cannot confirm which model wrote it.
-- It is instructions an agent follows, not a daemon or service. Nothing runs unless an agent is working.
-- It does not protect branches. Use GitHub required checks for that.
+Files under `.shiplog/` are repository settings (such as `.shiplog/review.md`), never command definitions.
 
 ## Requirements
 
+- **Node.js 18+** (runs both `shiplog-read.mjs` and `shiplog-trace.mjs` identically on Windows, macOS, and Linux)
 - [`gh`](https://cli.github.com/), authenticated with `gh auth login`
 - `git`, in a repository with a GitHub remote
-- `bash` and POSIX tools (`awk`, `sed`) for the helper; Git Bash works on Windows
-- For the optional review gate only: Node.js on the Actions runner (GitHub-hosted runners have it)
 
-## Upgrading from 0.5 and earlier
+## Upgrading from 0.6
 
-- Old issues, PRs, and envelopes stay readable. Nothing is bulk-rewritten; only new entries use the new format.
-- Routing defaults to `off` when unset (it was `confirm`). An explicit setting in `.shiplog/routing.md` is kept.
-- Model signatures (`Authored-by:`) are optional; existing ones are left alone. See [signing.md](skills/shiplog/references/signing.md) if your project requires them.
-- Session-start and resume comments, PR journey timelines, PR-body review snapshots, and stored task counts are no longer written.
-- Cross-model review is an opt-in, CI-checked option instead of an unenforced rule on every PR.
-- Quiet mode is now the optional quiet-logging extension.
+- Old issues, PRs, and envelopes remain readable with zero migration.
+- `shiplog-read.sh` is replaced by `node skills/shiplog/scripts/shiplog-read.mjs` (fixes Windows WSL path collisions and macOS Bash 3.2 drift).
+- Model-tier routing (previously the `models` command), verification profiles, and quiet logging were removed from core; handoffs now live directly in `records.md`.
+- Cross-model review and parallel orchestration moved into opt-in sibling skills (`shiplog-review`, `shiplog-waves`); aerospace-style traceability is new (`shiplog-trace`, `/shiplog:trace`).
 
-Details: [CHANGELOG.md](CHANGELOG.md).
-
-## Contributing and licence
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the versioning rule, tests, and repository layout. MIT; see [LICENSE](LICENSE).
+Details: [CHANGELOG.md](CHANGELOG.md). Contributing and versioning: [CONTRIBUTING.md](CONTRIBUTING.md). MIT; see [LICENSE](LICENSE).

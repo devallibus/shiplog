@@ -1,4 +1,4 @@
-# shiplog review gate. Policy: skills/shiplog/references/closure-and-review.md
+# shiplog review gate. Policy: skills/shiplog-review/references/policy.md
 #
 # Reports the commit status "shiplog/review-gate" on the PR head commit.
 # `review: project` (or no .shiplog/review.md) reports success with a "no gate" note.
