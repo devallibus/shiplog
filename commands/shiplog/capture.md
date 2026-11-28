@@ -1,9 +1,9 @@
 ---
 description: Save uncaptured discussion and handoff state to the tracking issue
 argument-hint: [issue-number]
-allowed-tools: Bash(gh:*), Bash(git:*), Read, Write
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(node:*), Read, Write
 ---
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/timeline.md` and follow it. Resolve its relative links against `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/`, where `SKILL.md` holds the core record rules.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/references/workflow.md` (section `## Capture discussion and handoffs`) and `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/references/records.md`. Follow them with `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/SKILL.md`.
 
 User input: $ARGUMENTS

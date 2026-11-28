@@ -4,6 +4,6 @@ argument-hint: [issue-number or message]
 allowed-tools: Bash(git:*), Bash(gh:*), Read, Write
 ---
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/commit.md` and follow it. Resolve its relative links against `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/`, where `SKILL.md` holds the core record rules.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/references/workflow.md` (section `## Commit`) and follow it with `${CLAUDE_PLUGIN_ROOT}/skills/shiplog/SKILL.md`.
 
 User input: $ARGUMENTS

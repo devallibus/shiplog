@@ -113,3 +113,38 @@ jobs:
       - name: Docs lint self-test
         shell: bash
         run: /bin/bash tests/docs/run.sh --self-test
+
+  tests-windows:
+    name: tests-windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run test suites (Git Bash)
+        shell: bash
+        run: |
+          set -u
+          status=0
+          for suite in tests/*/run.sh; do
+            [ -f "$suite" ] || continue
+            echo "::group::$suite"
+            if bash "$suite"; then
+              echo "PASS: $suite"
+            else
+              echo "::error::$suite failed"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Docs lint self-test
+        shell: bash
+        run: bash tests/docs/run.sh --self-test
+
+      - name: PowerShell CLI smoke check
+        shell: pwsh
+        run: |
+          node skills/shiplog/scripts/shiplog-read.mjs --help | Out-Null
+          node skills/shiplog-trace/scripts/shiplog-trace.mjs --help | Out-Null
