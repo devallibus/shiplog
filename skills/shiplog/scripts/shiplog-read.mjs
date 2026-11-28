@@ -87,16 +87,25 @@ function runCmd(bin, args, envExtra = {}) {
   }
 }
 
+function ghExec(args) {
+  if (process.env.SHIPLOG_GH_STUB) {
+    return [process.execPath, [process.env.SHIPLOG_GH_STUB, ...args]];
+  }
+  return ["gh", args];
+}
+
 function ensureGh(repoFlag) {
   if (!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN) {
     try {
-      execFileSync("gh", ["auth", "token"], { stdio: "ignore" });
+      const [bin, argv] = ghExec(["auth", "token"]);
+      execFileSync(bin, argv, { stdio: "ignore" });
     } catch {
       die("gh is not authenticated; run: gh auth login");
     }
   }
   if (repoFlag) return repoFlag;
-  const out = runCmd("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]).trim();
+  const [bin, argv] = ghExec(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
+  const out = runCmd(bin, argv).trim();
   if (!out || !out.includes("/")) {
     die("could not resolve GitHub repository; run inside a repo or pass -R OWNER/REPO");
   }
@@ -104,7 +113,8 @@ function ensureGh(repoFlag) {
 }
 
 function ghJson(args, envExtra = {}) {
-  const raw = runCmd("gh", args, envExtra).trim();
+  const [bin, argv] = ghExec(args);
+  const raw = runCmd(bin, argv, envExtra).trim();
   if (!raw) return [];
   return JSON.parse(raw);
 }
@@ -403,7 +413,11 @@ function formatSource(comments, sel, includeUntrusted) {
     hits++;
     const tag = tr ? "" : " UNTRUSTED: not a project record";
     out.push(`==> ${c.url} ${c.date} ${formatWho(c.author, c.assoc, c.localTrusted)}${tag}`);
-    const bodyText = cp.text.endsWith("\n") ? cp.text.slice(0, -1) : cp.text;
+    let bodyText = safe(cp.text.endsWith("\n") ? cp.text.slice(0, -1) : cp.text);
+    if (!tr) {
+      // Prevent untrusted comment text from forging a new "==> " record boundary.
+      bodyText = bodyText.replace(/^==>/gm, "| ==>");
+    }
     if (bodyText.length) out.push(bodyText);
   }
 
@@ -442,12 +456,25 @@ function normalizeApiComment(x) {
 
 function firstMatchSnippet(body, query) {
   if (!body || !query) return "-";
-  const q = query.toLowerCase();
+  const q = query.trim().toLowerCase();
+  if (!q) return "-";
+  const words = q.split(/\s+/).filter(Boolean);
   const lines = String(body).replace(/\r\n?/g, "\n").split("\n");
+  const clip = (l) => {
+    const clean = oneLine(l);
+    return clean.length > 100 ? clean.slice(0, 97) + "..." : clean;
+  };
   for (const l of lines) {
-    if (l.toLowerCase().includes(q)) {
-      const clean = oneLine(l);
-      return clean.length > 100 ? clean.slice(0, 97) + "..." : clean;
+    if (l.toLowerCase().includes(q)) return clip(l);
+  }
+  if (words.length > 1) {
+    for (const l of lines) {
+      const low = l.toLowerCase();
+      if (words.every((w) => low.includes(w))) return clip(l);
+    }
+    for (const l of lines) {
+      const low = l.toLowerCase();
+      if (words.some((w) => low.includes(w))) return clip(l);
     }
   }
   return "-";
@@ -518,7 +545,7 @@ function cmdIndex(repo, args) {
   }
 }
 
-function cmdShow(repo, args) {
+function cmdShow(repo, args, explicitRepo = false) {
   if (args.length !== 1) die("usage: show N");
   const num = needNumber(args[0]);
   const slug = ensureGh(repo);
@@ -526,7 +553,7 @@ function cmdShow(repo, args) {
   const comments = flattenPages(
     ghJson(["api", "--paginate", "--slurp", `repos/${slug}/issues/${num}/comments?per_page=100`])
   ).map(normalizeApiComment);
-  const branches = repo ? [] : localBranchesForIssue(num);
+  const branches = explicitRepo ? [] : localBranchesForIssue(num);
   console.log(formatShow(issue, comments, branches));
 }
 
@@ -559,7 +586,7 @@ function cmdSource(repo, args) {
   }
 }
 
-function cmdSearch(repo, args) {
+function cmdSearch(repo, args, explicitRepo = false) {
   let limit = 10;
   const words = [];
   for (let i = 0; i < args.length; i++) {
@@ -594,7 +621,7 @@ function cmdSearch(repo, args) {
     );
   }
 
-  if (!repo) {
+  if (!explicitRepo) {
     try {
       const commits = execFileSync(
         "git",
@@ -701,9 +728,11 @@ const isMain =
 if (isMain) {
   const argv = process.argv.slice(2);
   let repo = process.env.GH_REPO || "";
+  let explicitRepo = false;
   if (argv[0] === "-R") {
     if (!argv[1]) die("-R needs OWNER/REPO");
     repo = argv[1];
+    explicitRepo = true;
     argv.splice(0, 2);
   }
   const cmd = argv.shift();
@@ -716,13 +745,13 @@ if (isMain) {
       cmdIndex(repo, argv);
       break;
     case "show":
-      cmdShow(repo, argv);
+      cmdShow(repo, argv, explicitRepo);
       break;
     case "source":
       cmdSource(repo, argv);
       break;
     case "search":
-      cmdSearch(repo, argv);
+      cmdSearch(repo, argv, explicitRepo);
       break;
     case "parse-file":
       cmdParseFile(argv);

@@ -17,7 +17,7 @@ Opt-in companion skill to **shiplog** for running parallel worker agents or thre
 
 - Assign every worker an explicit directory or file set. Two active lanes must **never** edit the same file.
 - Shared files (`CHANGELOG.md`, lockfiles, tracking issue summaries, project charters, registries) stay with the coordinator or one named owner.
-- **Checkout isolation:** Prefer the host runtime's native isolation (`delegate_task` with `isolation: "worktree"`, `t3_thread_launch` with `workspaceStrategy: "worktree"`, or isolated subagent workspaces). Create raw `git worktree add` directories in the shell only when the runtime has no native worktree mechanism.
+- **Checkout isolation:** Prefer the host runtime's native isolation (for example, worktree-isolated subagents or host delegation tools such as T3 Code's `delegate_task` / `t3_thread_launch`). Create raw `git worktree add` directories in the shell only when the runtime has no native worktree mechanism.
 
 ## Wave brief contract
 
@@ -38,4 +38,4 @@ Treat every worker report as a claim until verified:
 2. Inspect check outputs directly (or re-run checks) and inspect visual proof when user-facing.
 3. Reconcile shared files, commit cleanly, and link cross-repo dependencies with `owner/repo#N`.
 4. Record only durable outcomes, decisions, failed approaches, and open risks in the tracking issue or `docs/decisions/` — never spam one issue comment per dispatch.
-5. **Cleanup:** Settle finished host threads (e.g., `t3_thread_organize` `settle`) and remove merged shell worktrees together with their build outputs (`git worktree remove PATH` and `git branch -d BRANCH`). Report cleanup only after it runs.
+5. **Cleanup:** Settle or close finished host threads (when the host supports thread lifecycle management, such as `t3_thread_organize` `settle`) and remove merged shell worktrees together with their build outputs (`git worktree remove PATH` and `git branch -d BRANCH`). Report cleanup only after it runs.
