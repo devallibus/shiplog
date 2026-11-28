@@ -24,7 +24,7 @@ Skip **shiplog** during free-form brainstorming, pure exploration, or small one-
 ## Working rules
 
 - **Verify live state first:** Before starting or resuming, inspect the actual branch, diff, checks, and PR head. Live code and checks beat stale summary text.
-- **Prefer native runtime tools:** When the host provides native worktree, issue, PR, or delegation tools (such as T3 Code or MCP trackers), use them instead of fighting them with raw shell worktrees or duplicate CLI calls.
+- **Prefer native runtime tools:** When the host provides native worktree, issue, PR, or delegation tools (for example, built-in runtime worktrees, MCP trackers, or orchestrator tools like T3 Code), use them instead of fighting them with raw shell worktrees or duplicate CLI calls.
 - **Visual and outcome proof:** When a change affects UI, visuals, media, or user-visible output, show it (screenshots, MP4 attachments, interactive renders, or before/after tables) in the PR so the user can review by looking, not only by reading diffs.
 - **Cross-repo work:** Link related issues or PRs across repositories with explicit `owner/repo#N` references.
 - **Honest closure:** Report checks not run. Close only scope backed by merged or verified evidence.

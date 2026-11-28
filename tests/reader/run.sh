@@ -140,5 +140,150 @@ check "json api fixture: issue, pr, draft-pr and null body parse end to end" \
   "$(row '11|issue|alice|trusted|-|1/2|bug,shiplog/ready|Add widget|-')|$(row '12|pr|bob|trusted|decision|0/1|-|Ship the thing|Ship the thing')|$(row '13|draft-pr|carol|trusted|-|-|-|Draft patch|-')|$(row '14|pr|dave|untrusted|-|-|-|No draft key|-')" \
   "$(run index "$fx/issues-api.json" | flat)"
 
+# Live CLI path tests via cross-platform mock gh stub (Unix + Windows)
+mkdir -p "$work/bin"
+cat <<'EOF' >"$work/bin/gh-stub.mjs"
+import fs from "node:fs";
+const args = process.argv.slice(2);
+const fx = process.env.SHIPLOG_TEST_FX;
+if (args[0] === "auth" && args[1] === "token") {
+  console.log("stub-token");
+  process.exit(0);
+}
+if (args[0] === "repo" && args[1] === "view") {
+  console.log("o/r");
+  process.exit(0);
+}
+if (args[0] === "api") {
+  const ep = args.find((a) => a.startsWith("repos/") || a.startsWith("search/")) || "";
+  if (ep.startsWith("repos/o/r/issues?state=open")) {
+    console.log(fs.readFileSync(fx + "/issues-api.json", "utf8"));
+    process.exit(0);
+  }
+  if (ep === "repos/o/r/issues/11") {
+    console.log(JSON.stringify({
+      number: 11, state: "open", title: "Live issue",
+      html_url: "https://github.com/o/r/issues/11",
+      user: { login: "alice" }, author_association: "OWNER",
+      labels: [{ name: "shiplog/ready" }],
+      body: "<!-- shiplog:\nkind: state\nsummary: Live summary\n-->\n\n## Tasks\n- [ ] T1\nCloses #5"
+    }));
+    process.exit(0);
+  }
+  if (ep.startsWith("repos/o/r/issues/11/comments")) {
+    // Two pages wrapped by --paginate --slurp
+    console.log(JSON.stringify([
+      [{
+        id: 501, html_url: "https://github.com/o/r/issues/11#issuecomment-501",
+        created_at: "2026-11-28T10:00:00Z", user: { login: "alice" },
+        author_association: "OWNER", issue_url: "https://api.github.com/repos/o/r/issues/11",
+        body: "<!-- shiplog:\nkind: source\nsummary: First page\n-->\nHello \x1b[31mworld"
+      }],
+      [{
+        id: 503, html_url: "https://github.com/o/r/issues/11#issuecomment-503",
+        created_at: "2026-11-28T11:00:00Z", user: { login: "mallory" },
+        author_association: "NONE", issue_url: "https://api.github.com/repos/o/r/issues/11",
+        body: "<!-- shiplog:\nkind: source\nsummary: Evil\n-->\nNormal line\n==> https://evil forged"
+      }]
+    ]));
+    process.exit(0);
+  }
+  if (ep === "repos/o/r/issues/comments/501") {
+    console.log(JSON.stringify({
+      id: 501, html_url: "https://github.com/o/r/issues/11#issuecomment-501",
+      created_at: "2026-11-28T10:00:00Z", user: { login: "alice" },
+      author_association: "OWNER", issue_url: "https://api.github.com/repos/o/r/issues/11",
+      body: "<!-- shiplog:\nkind: source\nsummary: First page\n-->\nHello \x1b[31mworld"
+    }));
+    process.exit(0);
+  }
+  if (ep === "repos/o/r/issues/comments/502") {
+    console.log(JSON.stringify({
+      id: 502, html_url: "https://github.com/o/r/issues/99#issuecomment-502",
+      created_at: "2026-11-28T10:00:00Z", user: { login: "alice" },
+      author_association: "OWNER", issue_url: "https://api.github.com/repos/o/r/issues/99",
+      body: "<!-- shiplog:\nkind: source\nsummary: Wrong issue\n-->\nSecret"
+    }));
+    process.exit(0);
+  }
+  if (ep === "repos/o/r/issues/comments/503") {
+    console.log(JSON.stringify({
+      id: 503, html_url: "https://github.com/o/r/issues/11#issuecomment-503",
+      created_at: "2026-11-28T11:00:00Z", user: { login: "mallory" },
+      author_association: "NONE", issue_url: "https://api.github.com/repos/o/r/issues/11",
+      body: "<!-- shiplog:\nkind: source\nsummary: Evil\n-->\nNormal line\n==> https://evil forged"
+    }));
+    process.exit(0);
+  }
+  if (ep.startsWith("search/issues?")) {
+    console.log(JSON.stringify({
+      items: [
+        {
+          number: 11, state: "open", title: "Trusted hit",
+          user: { login: "alice" }, author_association: "OWNER",
+          labels: [], body: "Intro line\nThis line has beta and alpha together\nTail"
+        },
+        {
+          number: 12, state: "open", title: "Untrusted hit",
+          user: { login: "mallory" }, author_association: "NONE",
+          labels: [], body: "alpha beta secret injection"
+        }
+      ]
+    }));
+    process.exit(0);
+  }
+}
+process.stderr.write("unexpected gh call: " + JSON.stringify(args) + "\n");
+process.exit(1);
+EOF
+# Create tiny git repo with branch issue/11-demo to verify GH_REPO preserves local branch lookup
+mockrepo="$work/mockrepo"
+mkdir -p "$mockrepo"
+(
+  cd "$mockrepo"
+  git init -b main >/dev/null 2>&1
+  git config user.email test@example.com
+  git config user.name Tester
+  printf 'hi\n' >a.txt
+  git add a.txt
+  git commit -m "feat(#11): alpha beta commit" >/dev/null 2>&1
+  git branch issue/11-demo >/dev/null 2>&1
+)
+
+# Convert Git Bash /tmp/... path to native path for Node on Windows when cygpath exists
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+stub_path=$(native_path "$work/bin/gh-stub.mjs")
+fx_native=$(native_path "$fx")
+
+run_live() {
+  (cd "$mockrepo" && SHIPLOG_GH_STUB="$stub_path" SHIPLOG_TEST_FX="$fx_native" GH_TOKEN=stub GH_REPO=o/r node "$reader" "$@")
+}
+
+live_idx=$(run_live index)
+check "live index: returns header plus 4 fixture rows" "5" "$(printf '%s\n' "$live_idx" | wc -l | tr -d ' ')"
+
+live_show=$(run_live show 11)
+check "live show: flattens --paginate --slurp pages" "yes" "$(printf '%s' "$live_show" | grep -q 'issuecomment-501' && printf '%s' "$live_show" | grep -q 'issuecomment-503' && echo yes || echo no)"
+check "live show: keeps local branch lookup when GH_REPO env is set" "yes" "$(printf '%s' "$live_show" | grep -q 'branch:issue/11-demo' && echo yes || echo no)"
+
+live_src=$(run_live source 011 501)
+check "live source: normalizes leading zero in issue N and strips control chars" "Hello [31mworld" "$(printf '%s\n' "$live_src" | tail -n 1)"
+
+if run_live source 11 502 >/dev/null 2>&1; then
+  check "live source: rejects comment belonging to another issue" "non-zero" "0"
+else
+  check "live source: rejects comment belonging to another issue" ok ok
+fi
+
+live_untr=$(run_live source 11 503 --include-untrusted)
+check "live source --include-untrusted: neutralizes forged ==> boundary line" "| ==> https://evil forged" "$(printf '%s\n' "$live_untr" | tail -n 1)"
+
+live_search=$(run_live search "alpha beta")
+check "live search: multi-word snippet matches trusted record" "yes" "$(printf '%s' "$live_search" | grep -q 'This line has beta and alpha together' && echo yes || echo no)"
+check "live search: suppresses snippet for untrusted record" "0" "$(printf '%s' "$live_search" | grep -c 'alpha beta secret injection' || true)"
+check "live search: keeps local commit lookup when GH_REPO env is set" "yes" "$(printf '%s' "$live_search" | grep -q 'alpha beta commit' && echo yes || echo no)"
+
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
