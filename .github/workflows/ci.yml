@@ -147,4 +147,5 @@ jobs:
         shell: pwsh
         run: |
           node skills/shiplog/scripts/shiplog-read.mjs --help | Out-Null
+          node skills/shiplog-memory/scripts/shiplog-memory.mjs --help | Out-Null
           node skills/shiplog-trace/scripts/shiplog-trace.mjs --help | Out-Null

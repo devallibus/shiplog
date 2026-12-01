@@ -24,6 +24,7 @@ Opt-in companion skill to **shiplog** for running parallel worker agents or thre
 Every worker prompt must be self-contained (assume zero parent chat history):
 
 - **Goal:** One concrete outcome (and Action/Screen IDs if the repo uses **shiplog-trace**).
+- **Canon & path fences:** When the repo has `docs/memory/INDEX.md`, paste a compact memory brief (`brief --topic ... --paths ... --compact` from **shiplog-memory**, or the matching fences and locked rules from `docs/memory/`) so zero-history workers never revive `[RETIRED]` tools or treat `[UNAPPROVED]` artifacts on disk as canon.
 - **Owned paths:** Exact directories/files the worker may create or modify.
 - **Forbidden changes:** Out-of-scope files, interfaces, decisions, and git actions (e.g., *"Do not run `git commit` or push; coordinator reconciles"*).
 - **Stop conditions:** When to pause and report instead of widening scope.

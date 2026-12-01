@@ -7,23 +7,27 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const VALID_STATES = new Set(["open", "closed", "all"]);
 
 function usage() {
   return `usage: node shiplog-read.mjs [-R OWNER/REPO] <command> [args]
 
-  index [--limit N]          open issues and PRs, one line each (1..100, default 50)
+  index [--limit N] [--state open|closed|all] [--label LABEL] [--since ISO|YYYY-MM-DD]
+                             issues and PRs, one line each (1..100, default 50, state open)
   show N                     one issue/PR: envelope, computed tasks, open tasks,
                              linked refs/branches, and enveloped comment entries
   source N [URL|ID] [--include-untrusted]
                              exact text of one comment, or every trusted
                              \`kind: source\` comment on N when none is given
-  search TEXT [--limit N]    issues, PRs (with trust + matching line), and commits
+  search TEXT [--limit N]    issues, PRs (with trust + matching line), commits, and local docs
 
 Output columns (tab-separated):
   index:   number type author trust kind tasks labels title summary
-  search:  number type state trust labels title snippet  (then: commit <sha> <subject>)
+  search:  number type state trust labels title snippet  (then: commit <sha> <subject>, doc <path>:<line> <snippet>)
 Trusted means GitHub author_association OWNER, MEMBER, or COLLABORATOR.
 Task counts are computed from checkboxes (the Tasks section when present).`;
 }
@@ -94,7 +98,40 @@ function ghExec(args) {
   return ["gh", args];
 }
 
+function validateRepoSlug(slug, label = "repository") {
+  const s = String(slug ?? "").trim();
+  if (!REPO_SLUG_RE.test(s)) {
+    die(`invalid ${label} '${s}'; expected OWNER/REPO`);
+  }
+  const [owner, name] = s.split("/");
+  if (owner === "." || owner === ".." || name === "." || name === "..") {
+    die(`invalid ${label} '${s}'; expected OWNER/REPO`);
+  }
+  return s;
+}
+
+function parseSince(val) {
+  if (!val || val.startsWith("--")) {
+    die("--since needs an ISO timestamp or YYYY-MM-DD date");
+  }
+  if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(val)) {
+    const iso = `${val}T00:00:00Z`;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== val) {
+      die(`invalid --since date '${val}'`);
+    }
+    return iso;
+  }
+  if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(val)) {
+    const t = Date.parse(val);
+    if (Number.isNaN(t)) die(`invalid --since timestamp '${val}'`);
+    return val;
+  }
+  die(`invalid --since value '${val}'; expected ISO-8601 timestamp or YYYY-MM-DD`);
+}
+
 function ensureGh(repoFlag) {
+  if (repoFlag) validateRepoSlug(repoFlag, "repository slug");
   if (!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN) {
     try {
       const [bin, argv] = ghExec(["auth", "token"]);
@@ -103,13 +140,13 @@ function ensureGh(repoFlag) {
       die("gh is not authenticated; run: gh auth login");
     }
   }
-  if (repoFlag) return repoFlag;
+  if (repoFlag) return validateRepoSlug(repoFlag, "repository slug");
   const [bin, argv] = ghExec(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]);
   const out = runCmd(bin, argv).trim();
   if (!out || !out.includes("/")) {
     die("could not resolve GitHub repository; run inside a repo or pass -R OWNER/REPO");
   }
-  return out;
+  return validateRepoSlug(out, "repository slug");
 }
 
 function ghJson(args, envExtra = {}) {
@@ -292,9 +329,15 @@ function formatWho(author, assoc, localTrusted = false) {
 function formatIndexRow(rec) {
   const parsed = parseBody(rec.body);
   const tr = isTrusted(rec.assoc, rec.localTrusted);
+  const colType =
+    rec.state === "closed"
+      ? rec.merged
+        ? "merged-pr"
+        : `closed-${rec.type === "draft-pr" ? "pr" : rec.type}`
+      : rec.type;
   return [
     rec.number,
-    rec.type,
+    colType,
     oneLine(rec.author || "ghost"),
     tr ? "trusted" : "untrusted",
     tr ? nz(parsed.kind) : "-",
@@ -435,6 +478,7 @@ function normalizeApiRecord(x) {
     number: String(x.number ?? "-"),
     type: recordType(x),
     state: String(x.state ?? "-").toLowerCase(),
+    merged: Boolean(x.pull_request && x.pull_request.merged_at),
     author: oneLine((x.user && x.user.login) || (x.author && x.author.login) || "ghost"),
     assoc: oneLine(x.author_association || x.authorAssociation || "NONE"),
     url: oneLine(x.html_url || x.url || "-"),
@@ -530,15 +574,35 @@ function parseFramedStream(raw) {
 
 function cmdIndex(repo, args) {
   let limit = 50;
+  let state = "open";
+  let label = "";
+  let since = "";
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--limit") {
       limit = parseLimit(args[++i], 100);
+    } else if (args[i] === "--state") {
+      const val = args[++i];
+      if (!val || !VALID_STATES.has(val)) {
+        die("--state must be open, closed, or all");
+      }
+      state = val;
+    } else if (args[i] === "--label") {
+      const val = args[++i];
+      if (!val || val.startsWith("--")) {
+        die("--label needs a label name");
+      }
+      label = val;
+    } else if (args[i] === "--since") {
+      since = parseSince(args[++i]);
     } else {
       die(`index: unknown argument '${args[i]}'`);
     }
   }
   const slug = ensureGh(repo);
-  const items = flattenPages(ghJson(["api", `repos/${slug}/issues?state=open&per_page=${limit}`]));
+  let endpoint = `repos/${slug}/issues?state=${state}&per_page=${limit}`;
+  if (label) endpoint += `&labels=${encodeURIComponent(label)}`;
+  if (since) endpoint += `&since=${encodeURIComponent(since)}`;
+  const items = flattenPages(ghJson(["api", endpoint]));
   console.log("number\ttype\tauthor\ttrust\tkind\ttasks\tlabels\ttitle\tsummary");
   for (const item of items) {
     console.log(formatIndexRow(normalizeApiRecord(item)));
@@ -586,6 +650,102 @@ function cmdSource(repo, args) {
   }
 }
 
+function walkDocsMarkdown(dir, rootDir, out = []) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const ent of entries) {
+    if (ent.isSymbolicLink()) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      walkDocsMarkdown(full, rootDir, out);
+    } else if (ent.isFile() && ent.name.toLowerCase().endsWith(".md")) {
+      const rel = path.relative(rootDir, full).split(path.sep).join("/");
+      out.push({ full, rel });
+    }
+  }
+  return out;
+}
+
+function searchLocalDocs(query, limit) {
+  const rootDir = process.cwd();
+  const docsDir = path.join(rootDir, "docs");
+  let stat;
+  try {
+    stat = fs.lstatSync(docsDir);
+  } catch {
+    return [];
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return [];
+
+  const q = query.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+
+  const clip = (l) => {
+    const clean = oneLine(l);
+    return clean.length > 100 ? clean.slice(0, 97) + "..." : clean;
+  };
+
+  const files = walkDocsMarkdown(docsDir, rootDir);
+  const hits = [];
+  for (const { full, rel } of files) {
+    let raw;
+    try {
+      raw = fs.readFileSync(full, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+    let matchedLine = 0;
+    let snippet = "";
+    let tier = 9;
+
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].toLowerCase().includes(q)) {
+        matchedLine = i + 1;
+        snippet = clip(lines[i]);
+        tier = 1;
+        break;
+      }
+    }
+    if (tier > 1 && words.length > 1) {
+      for (let i = 0; i < lines.length; i++) {
+        const low = lines[i].toLowerCase();
+        if (words.every((w) => low.includes(w))) {
+          matchedLine = i + 1;
+          snippet = clip(lines[i]);
+          tier = 2;
+          break;
+        }
+      }
+    }
+    if (tier > 2 && words.length > 1) {
+      const wholeLow = raw.toLowerCase();
+      if (words.every((w) => wholeLow.includes(w))) {
+        for (let i = 0; i < lines.length; i++) {
+          const low = lines[i].toLowerCase();
+          if (words.some((w) => low.includes(w))) {
+            matchedLine = i + 1;
+            snippet = clip(lines[i]);
+            tier = 3;
+            break;
+          }
+        }
+      }
+    }
+    if (matchedLine > 0) {
+      hits.push({ tier, rel, line: matchedLine, snippet: nz(snippet) });
+    }
+  }
+  hits.sort((a, b) => a.tier - b.tier || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return hits.slice(0, limit);
+}
+
 function cmdSearch(repo, args, explicitRepo = false) {
   let limit = 10;
   const words = [];
@@ -631,6 +791,9 @@ function cmdSearch(repo, args, explicitRepo = false) {
       if (commits) console.log(commits);
     } catch {
       // Not inside a git checkout — skip local commit search.
+    }
+    for (const hit of searchLocalDocs(text, limit)) {
+      console.log(`doc\t${hit.rel}:${hit.line}\t${hit.snippet}`);
     }
   }
 }

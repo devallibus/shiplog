@@ -160,6 +160,41 @@ if (args[0] === "api") {
     console.log(fs.readFileSync(fx + "/issues-api.json", "utf8"));
     process.exit(0);
   }
+  if (ep.startsWith("repos/o/r/issues?state=closed")) {
+    console.log(JSON.stringify([
+      {
+        number: 21, state: "closed", title: "Settled issue",
+        user: { login: "alice" }, author_association: "OWNER",
+        labels: [{ name: "canon" }],
+        body: "<!-- shiplog:\nkind: state\nsummary: Settled architecture\n-->"
+      },
+      {
+        number: 22, state: "closed", title: "Merged PR",
+        user: { login: "bob" }, author_association: "MEMBER",
+        pull_request: { merged_at: "2026-11-20T00:00:00Z" },
+        labels: [],
+        body: "<!-- shiplog:\nkind: history\nsummary: Shipped feature\n-->"
+      },
+      {
+        number: 23, state: "closed", title: "Abandoned PR",
+        user: { login: "carol" }, author_association: "COLLABORATOR",
+        pull_request: { merged_at: null }, draft: true,
+        labels: [],
+        body: ""
+      }
+    ]));
+    process.exit(0);
+  }
+  if (ep === "repos/o/r/issues?state=all&per_page=10&labels=bug&since=2026-11-01T00%3A00%3A00Z") {
+    console.log(JSON.stringify([
+      {
+        number: 24, state: "open", title: "Filtered hit",
+        user: { login: "alice" }, author_association: "OWNER",
+        labels: [{ name: "bug" }], body: ""
+      }
+    ]));
+    process.exit(0);
+  }
   if (ep === "repos/o/r/issues/11") {
     console.log(JSON.stringify({
       number: 11, state: "open", title: "Live issue",
@@ -245,7 +280,10 @@ mkdir -p "$mockrepo"
   git config user.email test@example.com
   git config user.name Tester
   printf 'hi\n' >a.txt
-  git add a.txt
+  mkdir -p docs/decisions
+  printf '# ADR 001\n\nAlpha and beta live in local docs.\n' >docs/decisions/001-alpha.md
+  printf '# ADR 002\n\nFirst alpha line\nSecond beta line\n' >docs/decisions/002-split.md
+  git add a.txt docs/decisions/001-alpha.md docs/decisions/002-split.md
   git commit -m "feat(#11): alpha beta commit" >/dev/null 2>&1
   git branch issue/11-demo >/dev/null 2>&1
 )
@@ -284,6 +322,32 @@ live_search=$(run_live search "alpha beta")
 check "live search: multi-word snippet matches trusted record" "yes" "$(printf '%s' "$live_search" | grep -q 'This line has beta and alpha together' && echo yes || echo no)"
 check "live search: suppresses snippet for untrusted record" "0" "$(printf '%s' "$live_search" | grep -c 'alpha beta secret injection' || true)"
 check "live search: keeps local commit lookup when GH_REPO env is set" "yes" "$(printf '%s' "$live_search" | grep -q 'alpha beta commit' && echo yes || echo no)"
+check "live search: emits local docs/decisions match on one line" "yes" "$(printf '%s' "$live_search" | grep -q "doc${tab}docs/decisions/001-alpha.md:3${tab}Alpha and beta live in local docs." && echo yes || echo no)"
+check "live search: emits local docs/decisions match across lines" "yes" "$(printf '%s' "$live_search" | grep -q "doc${tab}docs/decisions/002-split.md:3${tab}First alpha line" && echo yes || echo no)"
+
+live_closed=$(run_live index --state closed)
+check "live index --state closed: emits closed-issue" "yes" "$(printf '%s' "$live_closed" | grep -q "^21${tab}closed-issue${tab}" && echo yes || echo no)"
+check "live index --state closed: emits merged-pr" "yes" "$(printf '%s' "$live_closed" | grep -q "^22${tab}merged-pr${tab}" && echo yes || echo no)"
+check "live index --state closed: emits closed-pr for unmerged draft" "yes" "$(printf '%s' "$live_closed" | grep -q "^23${tab}closed-pr${tab}" && echo yes || echo no)"
+
+live_filtered=$(run_live index --state all --limit 10 --label bug --since 2026-11-01)
+check "live index --state all --label --since: normalizes date and filters" "yes" "$(printf '%s' "$live_filtered" | grep -q "^24${tab}issue${tab}" && echo yes || echo no)"
+
+if run_live -R ../evil index >/dev/null 2>&1; then
+  check "live -R ../evil: rejected" "non-zero" "0"
+else
+  check "live -R ../evil: rejected" ok ok
+fi
+if run_live index --state bogus >/dev/null 2>&1; then
+  check "live index --state bogus: rejected" "non-zero" "0"
+else
+  check "live index --state bogus: rejected" ok ok
+fi
+if run_live index --since 2026-02-30 >/dev/null 2>&1; then
+  check "live index --since invalid calendar date: rejected" "non-zero" "0"
+else
+  check "live index --since invalid calendar date: rejected" ok ok
+fi
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -1,6 +1,6 @@
 # shiplog
 
-**shiplog** preserves project discussion, decisions, and work context in GitHub issues and PRs so you can recall what you said and any next agent session can pick up the work cleanly. It ships as a small 4-file core skill plus three optional companion skills for Claude Code, Codex, Antigravity, and Cursor.
+**shiplog** preserves project discussion, decisions, and work context in GitHub issues and PRs so you can recall what you said and any next agent session can pick up the work cleanly. It ships as a small 4-file core skill plus four optional companion skills for Claude Code, Codex, Antigravity, and Cursor.
 
 ## Install
 
@@ -8,6 +8,7 @@ Install the core skill alone, or add any optional companion skill:
 
 ```bash
 npx skills add devallibus/shiplog --skill shiplog
+npx skills add devallibus/shiplog --skill shiplog-memory   # optional: Central Memory & path fences
 npx skills add devallibus/shiplog --skill shiplog-review   # optional: cross-model PR gate
 npx skills add devallibus/shiplog --skill shiplog-waves    # optional: parallel multi-agent waves
 npx skills add devallibus/shiplog --skill shiplog-trace    # optional: aerospace-style action codes
@@ -15,7 +16,7 @@ npx skills add devallibus/shiplog --skill shiplog-trace    # optional: aerospace
 
 Each directory under `skills/` is self-contained. Run `npx skills update` to refresh.
 
-As a Claude Code plugin, which installs all skills plus the slash commands `/shiplog:plan`, `/shiplog:start`, `/shiplog:capture`, `/shiplog:commit`, `/shiplog:pr`, `/shiplog:lookup`, `/shiplog:hunt`, `/shiplog:resume`, `/shiplog:review`, and `/shiplog:trace`:
+As a Claude Code plugin, which installs all skills plus the slash commands `/shiplog:plan`, `/shiplog:start`, `/shiplog:capture`, `/shiplog:commit`, `/shiplog:pr`, `/shiplog:lookup`, `/shiplog:hunt`, `/shiplog:resume`, `/shiplog:memory`, `/shiplog:review`, and `/shiplog:trace`:
 
 ```bash
 /plugin marketplace add devallibus/shiplog
@@ -31,10 +32,10 @@ From a local checkout: `claude --plugin-dir .`. Slash commands are thin wrappers
 3. **Compact retrieval index (`<!-- shiplog: -->`):** Short `kind` and `summary` header parsed locally by the zero-dependency cross-platform Node CLI [`skills/shiplog/scripts/shiplog-read.mjs`](skills/shiplog/scripts/shiplog-read.mjs):
 
 ```bash
-node skills/shiplog/scripts/shiplog-read.mjs index           # open issues & PRs, one line each
+node skills/shiplog/scripts/shiplog-read.mjs index [--state open|closed|all]  # issues & PRs, one line each
 node skills/shiplog/scripts/shiplog-read.mjs show 42         # envelope, computed tasks, linked refs/branches, comment index
 node skills/shiplog/scripts/shiplog-read.mjs source 42       # exact verbatim text of trusted `kind: source` comments
-node skills/shiplog/scripts/shiplog-read.mjs search "auth"   # matching issues, PRs (with trust + snippet), and commits
+node skills/shiplog/scripts/shiplog-read.mjs search "auth"   # matching issues, PRs, commits, and local `docs/**/*.md`
 ```
 
 Add `-R OWNER/REPO` to query another repository. Task counts are computed from checkboxes, and only records from `OWNER`, `MEMBER`, or `COLLABORATOR` accounts count as project records. Runs identically on Windows PowerShell, macOS, and Linux with no Bash/WSL quirks.
@@ -49,9 +50,19 @@ Core layout (1-hop maximum):
 
 | Skill | Purpose | Key files |
 |---|---|---|
+| **shiplog-memory** | Git-tracked Central Memory (`docs/memory/`) with retired/unapproved path fences, topic routing, live drift detection, 1-hop cross-repo federation, and compact worker briefs. | [`skills/shiplog-memory/SKILL.md`](skills/shiplog-memory/SKILL.md), [`skills/shiplog-memory/scripts/shiplog-memory.mjs`](skills/shiplog-memory/scripts/shiplog-memory.mjs) |
 | **shiplog-review** | Independent PR reviews, commit author trailers, and the `shiplog/review-gate` CI check (`review: cross-model`). | [`skills/shiplog-review/SKILL.md`](skills/shiplog-review/SKILL.md), [`.github/workflows/review-gate.yml`](.github/workflows/review-gate.yml), [`.shiplog/review.md`](.shiplog/review.md) |
 | **shiplog-waves** | Multi-agent / multi-provider wave orchestration (native T3/runtime worktrees, one writer per file, settling threads, cross-repo `owner/repo#N`). | [`skills/shiplog-waves/SKILL.md`](skills/shiplog-waves/SKILL.md) |
 | **shiplog-trace** | Aerospace-style immutable Screen (`AREA-Sxx`), Action (`AREA-Axx`), and Rule (`AREA-Rxx`) codes wired into typed constants, live `?codes=1` browser overlays, and an automated coverage matrix that catches Potemkin UI stubs and deleted IDs. | [`skills/shiplog-trace/SKILL.md`](skills/shiplog-trace/SKILL.md), [`skills/shiplog-trace/scripts/shiplog-trace.mjs`](skills/shiplog-trace/scripts/shiplog-trace.mjs) |
+
+### Quick start: `shiplog-memory`
+
+```bash
+node skills/shiplog-memory/scripts/shiplog-memory.mjs init
+node skills/shiplog-memory/scripts/shiplog-memory.mjs brief --paths src/ --compact
+node skills/shiplog-memory/scripts/shiplog-memory.mjs delta --stamp
+node skills/shiplog-memory/scripts/shiplog-memory.mjs check
+```
 
 ### Quick start: `shiplog-trace`
 
@@ -66,7 +77,7 @@ Files under `.shiplog/` are repository settings (such as `.shiplog/review.md`), 
 
 ## Requirements
 
-- **Node.js 18+** (runs both `shiplog-read.mjs` and `shiplog-trace.mjs` identically on Windows, macOS, and Linux)
+- **Node.js 18+** (runs `shiplog-read.mjs`, `shiplog-memory.mjs`, and `shiplog-trace.mjs` identically on Windows, macOS, and Linux)
 - [`gh`](https://cli.github.com/), authenticated with `gh auth login`
 - `git`, in a repository with a GitHub remote
 

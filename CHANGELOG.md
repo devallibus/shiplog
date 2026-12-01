@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0
+
+Central Memory companion skill (`shiplog-memory`) and core reader closed-issue / local-doc recall ([#175](https://github.com/devallibus/shiplog/issues/175)).
+
+### Added
+
+- `skills/shiplog-memory/` + `/shiplog:memory` (`commands/shiplog/memory.md`) + `skills/shiplog-memory/scripts/shiplog-memory.mjs` + `tests/memory/run.sh`: Opt-in, self-contained Central Memory toolkit (`init`, `brief`, `delta`, `check`, plus `bootstrap` alias for `delta --all`). Stores git-tracked team canon in `docs/memory/INDEX.md` (≤120 lines) and `docs/memory/topics/<slug>.md` (≤150 lines) with optional gitignored `.shiplog/local.md` machine-local overlay.
+- Path-bound fences (`RETIRED`, `UNAPPROVED`, `LOCKED`) with bidirectional glob/directory matching (including Windows backslash normalization) and workspace disk checks (`STILL ON DISK — DO NOT USE`, `ON DISK — UNVETTED`) always emitted at the top of `brief` and never truncated by `--budget`.
+- Live drift detection combining unindexed `docs/{decisions,design,research}/*.md`, commits since the last commit touching `docs/memory/`, and trust-gated GitHub issue/PR deltas strictly newer than `synced_at` (stamped from GitHub's max `updated_at` via `delta --stamp`), degrading gracefully offline.
+- 1-hop cross-repo federation via `brief --include-linked` and `brief -R OWNER/REPO`, plus CI validation via `check [--strict]`.
+- Added `.shiplog/local.md` to `.gitignore` and PowerShell `--help` smoke check for `shiplog-memory.mjs` in `.github/workflows/ci.yml`.
+
+### Changed
+
+- `skills/shiplog/scripts/shiplog-read.mjs`: Added `--state open|closed|all`, `--label`, and `--since` flags to `index` (emitting `closed-issue`, `merged-pr`, and `closed-pr` types for closed records while preserving the 9-column TSV contract), and extended `search` to include local `docs/**/*.md` hits (`doc <path>:<line> <snippet>`).
+- Updated `skills/shiplog/SKILL.md`, `references/retrieval.md`, `references/workflow.md`, and `skills/shiplog-waves/SKILL.md` to prevent disk-state illusions and inject compact `Canon & path fences` into zero-history worker briefs.
+
+### Security
+
+- Validated `-R` and `GH_REPO` repository slugs in `shiplog-read.mjs` and `shiplog-memory.mjs` against `OWNER/REPO` traversal patterns.
+- `shiplog-memory.mjs check` hard-fails if `.shiplog/local.md` is tracked in git, and `brief` refuses `Sibling Repos` from a tracked `.shiplog/local.md`.
+
 ## 0.7.1
 
 Reader and `shiplog-trace` hardening from the 0.7.0 cross-model review ([#173](https://github.com/devallibus/shiplog/issues/173)).
