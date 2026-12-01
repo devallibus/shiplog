@@ -24,6 +24,7 @@ Skip **shiplog** during free-form brainstorming, pure exploration, or small one-
 ## Working rules
 
 - **Verify live state first:** Before starting or resuming, inspect the actual branch, diff, checks, and PR head. Live code and checks beat stale summary text.
+- **Files on disk are not approval:** On session start, resume, or topic pivot, check `docs/memory/INDEX.md` (if present) and `docs/decisions/`. Never revive `[RETIRED]` tools or treat `[UNAPPROVED]` artifacts on disk as canon.
 - **Prefer native runtime tools:** When the host provides native worktree, issue, PR, or delegation tools (for example, built-in runtime worktrees, MCP trackers, or orchestrator tools like T3 Code), use them instead of fighting them with raw shell worktrees or duplicate CLI calls.
 - **Visual and outcome proof:** When a change affects UI, visuals, media, or user-visible output, show it (screenshots, MP4 attachments, interactive renders, or before/after tables) in the PR so the user can review by looking, not only by reading diffs.
 - **Cross-repo work:** Link related issues or PRs across repositories with explicit `owner/repo#N` references.
@@ -43,6 +44,7 @@ All core rules live inside this directory; resolve paths relative to this file.
 
 Install or load these only when a project opts in; core **shiplog** needs none of them:
 
+- **shiplog-memory:** Git-tracked Central Memory (`docs/memory/`) with retired/unapproved path fences, topic routing, drift checks, and compact worker briefs.
 - **shiplog-review:** Cross-model PR review protocol, commit trailers, and the `shiplog/review-gate` CI check.
 - **shiplog-waves:** Parallel multi-agent / multi-model wave orchestration with one writer per file.
 - **shiplog-trace:** Aerospace-style immutable Screen/Action/Rule codes (`AREA-Sxx`, `AREA-Axx`, `AREA-Rxx`), live `?codes=1` overlays, and automated coverage matrices.

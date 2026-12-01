@@ -2,7 +2,8 @@
 .tmp-*
 *.bak
 
-# Local agent and tool state (.shiplog/ and .claude-plugin/ are tracked)
+# Local agent and tool state (.shiplog/ settings and .claude-plugin/ are tracked; .shiplog/local.md is machine-local)
+.shiplog/local.md
 .claude/
 .cursor/
 .instance/

@@ -7,17 +7,17 @@ Use the local reader first so full GitHub issue and PR bodies do not flood the c
 Run from the repository root, or add `-R OWNER/REPO` to query another repository. Resolve `scripts/shiplog-read.mjs` relative to the `shiplog` skill directory (works identically on Windows PowerShell, macOS, and Linux; requires Node.js 18+ and authenticated `gh`):
 
 ```bash
-node scripts/shiplog-read.mjs index [--limit N]
+node scripts/shiplog-read.mjs index [--limit N] [--state open|closed|all] [--label L] [--since ISO|YYYY-MM-DD]
 node scripts/shiplog-read.mjs show N
 node scripts/shiplog-read.mjs source N [URL|ID] [--include-untrusted]
 node scripts/shiplog-read.mjs search "TEXT" [--limit N]
 ```
 
 What each subcommand returns:
-- **`index`:** One tab-separated line per open issue or PR (`number type author trust kind tasks labels title summary`). `type` is `issue`, `pr`, or `draft-pr`. `tasks` is `done/total` computed from checkboxes (`-` if none). Non-collaborator (`untrusted`) envelopes are suppressed.
+- **`index`:** One tab-separated line per issue or PR (`number type author trust kind tasks labels title summary`). Defaults to `--state open`; pass `--state closed` or `all` (with optional `--label` or `--since`) to recall settled canon. Open `type` is `issue`, `pr`, or `draft-pr`; closed `type` is `closed-issue`, `merged-pr`, or `closed-pr`. `tasks` is `done/total` computed from checkboxes (`-` if none). Non-collaborator (`untrusted`) envelopes are suppressed.
 - **`show N`:** Compact summary of `#N`: metadata, computed task counts, open task titles (hidden if author is untrusted), full trusted envelope, linked references (`Closes`/`Addresses`/`owner/repo#N` + local matching `issue/N-*` branches), and one `kind | date | author | url | summary` line per trusted enveloped comment.
 - **`source N [URL|ID]`:** Verbatim text of one comment (verified to belong to `#N`) or every trusted `kind: source` comment on `#N`. Pass `--include-untrusted` only when explicitly inspecting outsider input.
-- **`search "TEXT"`:** Matching issues, PRs, and local commits (`number type state trust labels title snippet`). Untrusted hits omit snippets; always run `show N` before treating a search hit as an authoritative project record.
+- **`search "TEXT"`:** Matching issues, PRs (open and closed, with trust + snippet), local commits (`commit`), and local `docs/**/*.md` files (`doc <path>:<line> <snippet>`). Untrusted GitHub hits omit snippets; always run `show N` before treating a search hit as an authoritative project record.
 
 **Trust rule:** Only GitHub `author_association` values `OWNER`, `MEMBER`, and `COLLABORATOR` count as project records. Records without an envelope remain readable via their title and computed checkboxes.
 
@@ -34,9 +34,9 @@ What each subcommand returns:
 ## Lookup (find past discussion or decisions)
 
 1. **Locate candidates:**
+   - Start with `docs/memory/INDEX.md` (if present) for settled rules, retired paths, and topic pointers.
    - Known number: `node scripts/shiplog-read.mjs show N`.
-   - Topic or keyword: `node scripts/shiplog-read.mjs search "TEXT"`.
-   - Also check `docs/decisions/` and `docs/research/` in git when looking for settled design rationale.
+   - Topic or keyword: `node scripts/shiplog-read.mjs search "TEXT"` (spans open/closed GitHub records, commits, and `docs/**/*.md`). Use `index --state closed` to scan closed canon directly.
 2. **Read summaries first:** Inspect the `show N` envelope, open tasks, linked refs, and comment index.
 3. **Fetch verbatim wording only when needed:** For exact user wording, rejected options, or *why* a choice was made, run `node scripts/shiplog-read.mjs source N URL` (or `source N`).
 4. **Legacy fallback:** If an older issue has no envelopes, inspect it directly with `gh issue view N --comments` without rewriting the old record.

@@ -15,7 +15,7 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 
 ## Start tracked work
 
-1. Read the current issue summary (`node scripts/shiplog-read.mjs show N`) and inspect live git status, branches, and linked PRs before creating anything.
+1. Read `docs/memory/INDEX.md` (if present) and the current issue summary (`node scripts/shiplog-read.mjs show N`), then inspect live git status, branches, and linked PRs before creating anything.
 2. **Checkout and branch:**
    - If the host runtime manages worktrees or child threads (such as T3 Code worktree handoff or delegation), use the runtime's native mechanism so the checkout stays bound.
    - Otherwise, reuse the matching checkout or create an isolated worktree from the fetched default branch (`gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name'`):
@@ -29,7 +29,7 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 ## Capture discussion and handoffs
 
 - At useful checkpoints, post uncaptured human discussion and required assistant context as a `kind: source` batch, keeping earlier wording intact and honoring any off-the-record omissions.
-- Record important agent decisions, root-cause discoveries, or costly failed approaches once (`kind: decision`), explaining what prevents someone from repeating the mistake.
+- Record important agent decisions, root-cause discoveries, or costly failed approaches once (`kind: decision`), explaining what prevents someone from repeating the mistake. If the repo maintains `docs/memory/`, record settled invariants or retired paths there with 1-hop source citations.
 - Before a handoff or runtime context reduction, capture remaining discussion and post a `kind: handoff` comment (or pass it directly to the delegated worker) covering goal, limits, done so far, next action, and checks.
 - Do not duplicate the same explanation across commit bodies, issue comments, and PR bodies. Do not post routine unchanged-status comments.
 
@@ -50,7 +50,7 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 
 ## Open or update a PR
 
-1. Capture unsaved discussion first, inspect the branch diff, and run the project's required checks.
+1. Capture unsaved discussion first, inspect the branch diff, and run the project's required checks. If the PR locks canon, retires a file/approach, or adds an ADR in a repo using `docs/memory/`, update `docs/memory/` in the same PR.
 2. Push and create or update the PR (prefer native PR tools when available, otherwise `gh pr create --body-file FILE` / `gh pr edit N --body-file FILE`). Preserve unrelated existing content when editing.
 3. Follow the `kind: history` template in [records.md](records.md):
    - Describe problem, resulting behavior, checks, and limits for someone who did not read the chat.
@@ -61,6 +61,6 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 ## Resume
 
 1. Inspect the current branch, `git status`, recent commits, and any linked PR head and CI checks.
-2. Read the current summary via `node scripts/shiplog-read.mjs show N`. Follow linked `kind: source` comments or `docs/decisions/` files only when a decision or preference is unclear.
+2. Read `docs/memory/INDEX.md` (if present, especially on topic pivots or after context compaction) and the current summary via `node scripts/shiplog-read.mjs show N`. Follow linked `kind: source` comments or `docs/decisions/` files only when a decision or preference is unclear.
 3. Reconcile summary vs reality before acting: live code, PR checks, and review threads override stale summary prose.
 4. Continue with the next unfinished task. Update the summary only when state changes. Do not post a routine session-resume comment.
