@@ -112,7 +112,7 @@ function resolveWorkspaceDir(flags, payload) {
   return process.cwd();
 }
 
-function tryExec(bin, args, cwd, timeout = 8000) {
+function tryExec(bin, args, cwd, timeout = 8000, { trim = true } = {}) {
   try {
     const out = execFileSync(bin, args, {
       cwd,
@@ -121,7 +121,7 @@ function tryExec(bin, args, cwd, timeout = 8000) {
       maxBuffer: 8 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return { ok: true, stdout: out.trim() };
+    return { ok: true, stdout: trim ? out.trim() : out };
   } catch {
     return { ok: false, stdout: "" };
   }
@@ -178,14 +178,21 @@ function localDriftSummary(cwd) {
     }
   }
 
-  const st = tryExec("git", ["status", "--porcelain"], cwd, 3000);
+  const st = tryExec("git", ["status", "--porcelain", "-uall"], cwd, 3000, { trim: false });
   if (st.ok && st.stdout) {
-    const dirtyDocs = st.stdout
-      .split(/\r?\n/)
-      .map((l) => l.slice(3).trim())
-      .filter((p) => /^docs\/(?:decisions|design|research)\/.*\.md$/i.test(p));
+    const statusLines = st.stdout.split(/\r?\n/).filter((l) => l.length >= 4);
+    const parsePorcelainPath = (line) => {
+      let raw = line.slice(3).trim();
+      if (raw.includes(" -> ")) raw = raw.split(" -> ").pop().trim();
+      if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+        raw = raw.slice(1, -1);
+      }
+      return raw.replace(/\\/g, "/");
+    };
+    const paths = statusLines.map(parsePorcelainPath);
+    const dirtyDocs = paths.filter((p) => /^docs\/(?:decisions|design|research)\/.*\.md$/i.test(p));
     if (dirtyDocs.length > 0 && hasMemory) {
-      const memDirty = st.stdout.split(/\r?\n/).some((l) => l.includes("docs/memory/"));
+      const memDirty = paths.some((p) => p.startsWith("docs/memory/"));
       if (!memDirty) {
         reasons.push(`uncommitted decision/design doc(s) without docs/memory/ update: ${dirtyDocs.join(", ")}`);
       }

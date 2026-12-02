@@ -53,6 +53,11 @@ if (args[0] === "api") {
   const payload = inputFile ? JSON.parse(fs.readFileSync(inputFile, "utf8")) : null;
   fs.appendFileSync(logFile, JSON.stringify({ method, ep, payload }) + "\n", "utf8");
 
+  if (process.env.WRITER_STUB_FAIL === "1") {
+    process.stderr.write("simulated gh api failure\n");
+    process.exit(1);
+  }
+
   if (method === "POST" && ep === "repos/o/r/issues/42/comments") {
     const countFile = path.join(stateDir, "comment-seq.txt");
     const seq = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 9001;
@@ -197,6 +202,35 @@ if run_w source 42 --bogus-flag >/dev/null 2>&1; then
 else
   check "rejects unknown flag" ok ok
 fi
+
+# 8. Regression: capture validates decision flags BEFORE posting kind: source (zero side effects on error)
+calls_before=$(wc -l <"$work/state/calls.jsonl" | tr -d ' ')
+if printf 'Should never post.\n' | run_w capture 42 --speaker user --summary "Invalid status" --stdin --title "Bad" --decision "Rule" --status bogus >/dev/null 2>&1; then
+  check "capture rejects invalid --status before posting" "non-zero" "0"
+else
+  calls_after=$(wc -l <"$work/state/calls.jsonl" | tr -d ' ')
+  check "capture rejects invalid --status with zero gh calls" "$calls_before" "$calls_after"
+fi
+
+# 9. Regression: gh api failure cleans up OS temp JSON payload (zero leaks)
+tmp_probe="$work/tmpprobe"
+mkdir -p "$tmp_probe"
+tmp_probe_native=$(native_path "$tmp_probe")
+if printf 'Temp cleanup check.\n' | TMPDIR="$tmp_probe_native" TEMP="$tmp_probe_native" TMP="$tmp_probe_native" WRITER_STUB_FAIL=1 SHIPLOG_GH_STUB="$stub_path" WRITER_STATE_DIR="$state_dir" GH_TOKEN=stub GH_REPO=o/r node "$writer_path" source 42 --speaker user --summary "Failing call" --stdin >/dev/null 2>&1; then
+  check "source fails when gh api fails" "non-zero" "0"
+else
+  leaked=$(find "$tmp_probe" -name 'shiplog-write-*.json' | wc -l | tr -d ' ')
+  check "gh api failure leaves zero leaked temp files" "0" "$leaked"
+fi
+
+# 10. Regression: prose mentioning 'kind: source' after a non-source envelope is still wrapped
+printf '<!-- shiplog:\nkind: state\n-->\nDiscussing kind: source formatting.\n' | run_w source 42 --speaker user --summary "Wrapped state quote" --stdin >/dev/null
+check "non-source envelope followed by 'kind: source' prose gets wrapped" "yes" "$(node -e '
+  const fs = require("fs");
+  const lines = fs.readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+  const last = lines[lines.length - 1].payload.body;
+  console.log(last.startsWith("<!-- shiplog:\nkind: source\nsummary: Wrapped state quote\n-->") && last.includes("```text\n") ? "yes" : "no");
+' "$state_dir/calls.jsonl")"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

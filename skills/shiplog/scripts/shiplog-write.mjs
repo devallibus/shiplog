@@ -106,20 +106,27 @@ function ghExec(args) {
   return ["gh", args];
 }
 
-function runCmd(bin, args) {
+function tryRunCmd(bin, args) {
   try {
-    return execFileSync(bin, args, {
+    const stdout = execFileSync(bin, args, {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    return { ok: true, stdout };
   } catch (err) {
     if (err && err.code === "ENOENT") {
-      die(`${bin} not found on PATH`);
+      return { ok: false, error: `${bin} not found on PATH` };
     }
-    const stderr = (err && err.stderr ? String(err.stderr).trim() : "") || err.message;
-    die(`${bin} ${args.slice(0, 4).join(" ")} failed: ${stderr}`);
+    const stderr = (err && err.stderr ? String(err.stderr).trim() : "") || (err && err.message) || "command failed";
+    return { ok: false, error: `${bin} ${args.slice(0, 4).join(" ")} failed: ${stderr}` };
   }
+}
+
+function runCmd(bin, args) {
+  const res = tryRunCmd(bin, args);
+  if (!res.ok) die(res.error);
+  return res.stdout;
 }
 
 function ensureGh(repoFlag) {
@@ -149,11 +156,11 @@ function ghApiJson(method, endpoint, payloadObj = null) {
     return raw ? JSON.parse(raw) : {};
   }
   const tmpFile = path.join(os.tmpdir(), `shiplog-write-${crypto.randomBytes(8).toString("hex")}.json`);
+  let res;
   try {
-    fs.writeFileSync(tmpFile, JSON.stringify(payloadObj), "utf8");
+    fs.writeFileSync(tmpFile, JSON.stringify(payloadObj), { encoding: "utf8", mode: 0o600 });
     const [bin, argv] = ghExec(["api", "-X", method, endpoint, "--input", tmpFile]);
-    const raw = runCmd(bin, argv).trim();
-    return raw ? JSON.parse(raw) : {};
+    res = tryRunCmd(bin, argv);
   } finally {
     try {
       fs.rmSync(tmpFile, { force: true });
@@ -161,6 +168,9 @@ function ghApiJson(method, endpoint, payloadObj = null) {
       // ignore temp cleanup failure
     }
   }
+  if (!res.ok) die(res.error);
+  const raw = res.stdout.trim();
+  return raw ? JSON.parse(raw) : {};
 }
 
 function readInputBody(flags) {
@@ -193,7 +203,7 @@ export function buildSourceBody({ speaker, summary, verbatimText, sourceRef, rec
   const norm = verbatimText.replace(/\r\n?/g, "\n");
   const trimmedStart = norm.replace(/^\s+/, "");
   // If caller already passed a complete shiplog source document, keep it verbatim.
-  if (/^<!--[ \t]*shiplog:[\s\S]*?kind:[ \t]*source\b/i.test(trimmedStart)) {
+  if (/^<!--[ \t]*shiplog:(?:(?!-->)[\s\S])*?\bkind:[ \t]*source\b/i.test(trimmedStart)) {
     return norm.endsWith("\n") ? norm : `${norm}\n`;
   }
   const fence = fenceForText(norm);
@@ -527,7 +537,7 @@ function postSourceComment(slug, issueNum, flags) {
   return { commentId: res.id ?? null, htmlUrl };
 }
 
-function patchDecisionOnIssue(slug, issueNum, { title, decision, sourceUrl, status, summary }) {
+function validateDecisionInputs({ title, decision, status }) {
   const cleanTitle = oneLine(title || "");
   const cleanDecision = oneLine(decision || "");
   if (!cleanTitle) die("missing --title");
@@ -536,6 +546,11 @@ function patchDecisionOnIssue(slug, issueNum, { title, decision, sourceUrl, stat
   if (!VALID_DECISION_STATUSES.has(cleanStatus)) {
     die(`invalid --status '${cleanStatus}'; expected accepted, locked, proposed, retired, or superseded`);
   }
+  return { cleanTitle, cleanDecision, cleanStatus };
+}
+
+function patchDecisionOnIssue(slug, issueNum, { title, decision, sourceUrl, status, summary }) {
+  const { cleanTitle, cleanDecision, cleanStatus } = validateDecisionInputs({ title, decision, status });
   const validUrl = validateSourceUrl(sourceUrl);
   const issue = ghApiJson("GET", `repos/${slug}/issues/${issueNum}`);
   const { body: nextBody, added, row } = upsertDecisionInStateBody(issue.body || "", {
@@ -595,21 +610,29 @@ function cmdState(globalRepo, args) {
 
 function cmdCapture(globalRepo, args) {
   const { issueNum, flags } = parseFlags("capture", args);
-  const hasTitle = Boolean(flags.title);
-  const hasDecision = Boolean(flags.decision);
+  const hasTitle = flags.title !== undefined;
+  const hasDecision = flags.decision !== undefined;
   if (hasTitle !== hasDecision) {
     die("capture requires both --title and --decision when recording a decision");
+  }
+  let validatedDecision = null;
+  if (hasTitle && hasDecision) {
+    validatedDecision = validateDecisionInputs({
+      title: flags.title,
+      decision: flags.decision,
+      status: flags.status || "accepted",
+    });
   }
   const slug = ensureGh(flags.R || globalRepo);
   const { commentId, htmlUrl } = postSourceComment(slug, issueNum, flags);
 
   let decisionResult = null;
-  if (hasTitle && hasDecision) {
+  if (validatedDecision) {
     decisionResult = patchDecisionOnIssue(slug, issueNum, {
-      title: flags.title,
-      decision: flags.decision,
+      title: validatedDecision.cleanTitle,
+      decision: validatedDecision.cleanDecision,
       sourceUrl: htmlUrl,
-      status: flags.status || "accepted",
+      status: validatedDecision.cleanStatus,
       summary: flags["state-summary"] || "",
     });
   }

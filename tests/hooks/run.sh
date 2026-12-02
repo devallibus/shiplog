@@ -163,7 +163,25 @@ check "Claude Code PreCompact includes active issue #77 and drift details" "yes"
   console.log(msg.includes("#77") && msg.includes("002-new.md") && msg.includes("shiplog-write.mjs capture 77") ? "yes" : "no");
 ' "$claude_compact")"
 
-# 8. Invalid flags rejected
+# 8. Regression: unstaged edit to tracked indexed doc (" M docs/decisions/001-base.md") and untracked subdir (-uall)
+rm -f "$repo/docs/decisions/002-new.md"
+printf 'Updated tracked ADR line.\n' >>"$repo/docs/decisions/001-base.md"
+agy_stop_unstaged=$(printf '{"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","continuationActive":false,"cwd":"%s"}' "$repo_native" | node "$hook_path" stop --block)
+check "Stop detects leading-space unstaged tracked doc edit" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.decision === "continue" && String(d.reason || "").includes("docs/decisions/001-base.md") ? "yes" : "no");
+' "$agy_stop_unstaged")"
+
+(cd "$repo" && git checkout -- docs/decisions/001-base.md)
+mkdir -p "$repo/docs/design/sub"
+printf '# Sub design\n' >"$repo/docs/design/sub/001-sub.md"
+agy_stop_subdir=$(printf '{"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","continuationActive":false,"cwd":"%s"}' "$repo_native" | node "$hook_path" stop --block)
+check "Stop detects new untracked design doc inside untracked directory (-uall)" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.decision === "continue" && String(d.reason || "").includes("docs/design/sub/001-sub.md") ? "yes" : "no");
+' "$agy_stop_subdir")"
+
+# 9. Invalid flags rejected
 if node "$hook_path" session-start --bogus >/dev/null 2>&1; then
   check "rejects unknown flag" "non-zero" "0"
 else
