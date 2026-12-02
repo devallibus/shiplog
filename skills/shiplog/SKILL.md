@@ -7,11 +7,14 @@ description: Preserve project discussion, decisions, and work context in GitHub.
 
 Keep the original human discussion available for recollection. Give the next session a small, current account of the work. Use GitHub issues, PRs, and repository links; no separate memory service is required.
 
-## When to use it
+## When to use it (proactive by default)
 
-Use **shiplog** when the user asks for durable tracking, plans tracked work, resumes an issue or PR, records a handoff, or recalls past discussion.
+Use **shiplog** automatically whenever a tracked issue is active or a durable decision or bug surfaces — do not wait to be asked:
 
-Skip **shiplog** during free-form brainstorming, pure exploration, or small one-off edits unless the user asks to log them. An idea can stay a discussion issue without a branch or task list.
+- **Same-turn capture:** On any user constraint, preference, rejection, or pivot, record verbatim `kind: source` and update `kind: state` in the same turn via `node scripts/shiplog-write.mjs capture` before replying.
+- **Proactive filing:** File and link issues proactively when an audit uncovers a real bug or architectural gap.
+- **Pre-handoff / pre-compaction flush:** Flush uncaptured decisions before handoffs, compaction, or topic pivots.
+- **Opt-out:** Skip only casual non-project chat, trivial edits with no design impact, or user-requested `[omitted at user's request]` segments. An idea may stay a discussion issue without a branch or task list.
 
 ## Three records
 
@@ -36,9 +39,10 @@ All core rules live inside this directory; resolve paths relative to this file.
 
 | Need | Read |
 |---|---|
-| Write formats, envelopes, handoffs, and shell-safe posting | [references/records.md](references/records.md) |
-| Plan, start, capture, discovery, commit, PR, and resume | [references/workflow.md](references/workflow.md) |
+| Write formats, envelopes, atomic writer CLI, handoffs, PR templates | [references/records.md](references/records.md) |
+| Plan, start, proactive capture, discovery, commit, PR, and resume | [references/workflow.md](references/workflow.md) |
 | Hunt open work, lookup past discussion, reader CLI, optional labels | [references/retrieval.md](references/retrieval.md) |
+| Opt-in lifecycle hooks (`SessionStart`, `PreCompact`, `Stop`) | [references/hooks.md](references/hooks.md) |
 
 ## Optional companion skills
 

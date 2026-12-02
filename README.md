@@ -1,20 +1,24 @@
 # shiplog
 
-**shiplog** preserves project discussion, decisions, and work context in GitHub issues and PRs so you can recall what you said and any next agent session can pick up the work cleanly. It ships as a small 4-file core skill plus four optional companion skills for Claude Code, Codex, Antigravity, and Cursor.
+**shiplog** preserves project discussion, decisions, and work context in GitHub issues and PRs so you can recall what you said and any next agent session can pick up the work cleanly. It ships as a compact 5-file core skill (with zero-dependency reader, atomic writer, and opt-in lifecycle hooks) plus four optional companion skills for Claude Code, Codex, Antigravity, and Cursor.
 
 ## Install
 
-Install the core skill alone, or add any optional companion skill:
+Install into the **workspace** (`.agents/skills/` and `.claude/skills/`, recommended for teams and isolated ACP/worktree sandboxes that may not scan global home directories) or add `-g` for a global user install:
 
 ```bash
+# Workspace-local install (recommended for ACP/worktree runtimes)
 npx skills add devallibus/shiplog --skill shiplog
 npx skills add devallibus/shiplog --skill shiplog-memory   # optional: Central Memory & path fences
 npx skills add devallibus/shiplog --skill shiplog-review   # optional: cross-model PR gate
 npx skills add devallibus/shiplog --skill shiplog-waves    # optional: parallel multi-agent waves
 npx skills add devallibus/shiplog --skill shiplog-trace    # optional: aerospace-style action codes
+
+# Global user install (all skills at once)
+npx skills add devallibus/shiplog --skill '*' -g -y
 ```
 
-Each directory under `skills/` is self-contained. Run `npx skills update` to refresh.
+Each directory under `skills/` is self-contained. Run `npx skills update` (or `npx skills update -g`) to refresh.
 
 As a Claude Code plugin, which installs all skills plus the slash commands `/shiplog:plan`, `/shiplog:start`, `/shiplog:capture`, `/shiplog:commit`, `/shiplog:pr`, `/shiplog:lookup`, `/shiplog:hunt`, `/shiplog:resume`, `/shiplog:memory`, `/shiplog:review`, and `/shiplog:trace`:
 
@@ -25,26 +29,28 @@ As a Claude Code plugin, which installs all skills plus the slash commands `/shi
 
 From a local checkout: `claude --plugin-dir .`. Slash commands are thin wrappers over [`skills/shiplog/`](skills/shiplog/SKILL.md) and its companion skills; plain natural language works without them.
 
-## Core skill: three records, four files
+## Core skill: three records, atomic read/write, and opt-in hooks
 
 1. **Original discussion (`kind: source`):** Verbatim human messages in order, with rejected ideas, doubts, and explicit `[omitted at user's request]` privacy redactions. Corrections are appended with `Corrects: URL`, never rewritten.
-2. **One current summary (`kind: state`):** Editable tracking issue body (goal, current decisions linked to source comments, tasks, checks, next action). Settled specs and long research live in git under `docs/decisions/` and `docs/research/`, linked from the issue.
-3. **Compact retrieval index (`<!-- shiplog: -->`):** Short `kind` and `summary` header parsed locally by the zero-dependency cross-platform Node CLI [`skills/shiplog/scripts/shiplog-read.mjs`](skills/shiplog/scripts/shiplog-read.mjs):
+2. **One current summary (`kind: state`):** Editable tracking issue body (goal, current decisions table linked to source comments, tasks, checks, next action). Settled specs and long research live in git under `docs/decisions/` and `docs/research/`, linked from the issue.
+3. **Compact retrieval & atomic write CLIs:** Zero-dependency cross-platform Node CLIs [`skills/shiplog/scripts/shiplog-read.mjs`](skills/shiplog/scripts/shiplog-read.mjs) and [`skills/shiplog/scripts/shiplog-write.mjs`](skills/shiplog/scripts/shiplog-write.mjs):
 
 ```bash
 node skills/shiplog/scripts/shiplog-read.mjs index [--state open|closed|all]  # issues & PRs, one line each
 node skills/shiplog/scripts/shiplog-read.mjs show 42         # envelope, computed tasks, linked refs/branches, comment index
 node skills/shiplog/scripts/shiplog-read.mjs source 42       # exact verbatim text of trusted `kind: source` comments
 node skills/shiplog/scripts/shiplog-read.mjs search "auth"   # matching issues, PRs, commits, and local `docs/**/*.md`
+node skills/shiplog/scripts/shiplog-write.mjs capture 42 --speaker user --summary "..." --stdin --title "..." --decision "..."
 ```
 
-Add `-R OWNER/REPO` to query another repository. Task counts are computed from checkboxes, and only records from `OWNER`, `MEMBER`, or `COLLABORATOR` accounts count as project records. Runs identically on Windows PowerShell, macOS, and Linux with no Bash/WSL quirks.
+Add `-R OWNER/REPO` to target another repository. Task counts are computed from checkboxes, and only records from `OWNER`, `MEMBER`, or `COLLABORATOR` accounts count as project records. Runs identically on Windows PowerShell, macOS, and Linux with no Bash/WSL quoting quirks.
 
 Core layout (1-hop maximum):
-- [`skills/shiplog/SKILL.md`](skills/shiplog/SKILL.md) — core rules and routing table
-- [`skills/shiplog/references/records.md`](skills/shiplog/references/records.md) — envelopes, source/summary/handoff/PR templates, shell-safe writes
-- [`skills/shiplog/references/workflow.md`](skills/shiplog/references/workflow.md) — plan, start, capture, discovery, commit, PR (with visual proof), resume
+- [`skills/shiplog/SKILL.md`](skills/shiplog/SKILL.md) — proactive-by-default rules and routing table
+- [`skills/shiplog/references/records.md`](skills/shiplog/references/records.md) — envelopes, atomic writer CLI (`shiplog-write.mjs`), templates, shell-safe fallback
+- [`skills/shiplog/references/workflow.md`](skills/shiplog/references/workflow.md) — plan, start, same-turn capture, proactive filing, commit, PR, resume
 - [`skills/shiplog/references/retrieval.md`](skills/shiplog/references/retrieval.md) — hunt, lookup, reader CLI, optional lifecycle labels
+- [`skills/shiplog/references/hooks.md`](skills/shiplog/references/hooks.md) — opt-in `SessionStart`, `PreCompact`, and `Stop` hooks (`shiplog-hook.mjs`) for Antigravity (`.agents/hooks.json`) and Claude Code (`.claude/settings.json`)
 
 ## Companion skills (opt-in)
 
@@ -77,7 +83,7 @@ Files under `.shiplog/` are repository settings (such as `.shiplog/review.md`), 
 
 ## Requirements
 
-- **Node.js 18+** (runs `shiplog-read.mjs`, `shiplog-memory.mjs`, and `shiplog-trace.mjs` identically on Windows, macOS, and Linux)
+- **Node.js 18+** (runs `shiplog-read.mjs`, `shiplog-write.mjs`, `shiplog-hook.mjs`, `shiplog-memory.mjs`, and `shiplog-trace.mjs` identically on Windows, macOS, and Linux)
 - [`gh`](https://cli.github.com/), authenticated with `gh auth login`
 - `git`, in a repository with a GitHub remote
 
