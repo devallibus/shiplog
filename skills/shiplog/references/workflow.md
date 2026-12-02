@@ -28,15 +28,15 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 
 ## Capture discussion and handoffs
 
-- At useful checkpoints, post uncaptured human discussion and required assistant context as a `kind: source` batch, keeping earlier wording intact and honoring any off-the-record omissions.
+- **Same-turn proactive capture:** Whenever an issue is active and the user states a constraint, rejection, preference, or pivot, flush it in the same turn via `node scripts/shiplog-write.mjs capture N --speaker user --summary "..." --stdin [--title "..." --decision "..."]` so the verbatim `kind: source` comment and the `kind: state` Decisions table stay atomically linked. Honor `[omitted at user's request]` opt-outs.
 - Record important agent decisions, root-cause discoveries, or costly failed approaches once (`kind: decision`), explaining what prevents someone from repeating the mistake. If the repo maintains `docs/memory/`, record settled invariants or retired paths there with 1-hop source citations.
-- Before a handoff or runtime context reduction, capture remaining discussion and post a `kind: handoff` comment (or pass it directly to the delegated worker) covering goal, limits, done so far, next action, and checks.
+- Before a handoff, topic pivot, or context compaction, flush remaining discussion and post a `kind: handoff` comment (or pass it directly to the delegated worker) covering goal, limits, done so far, next action, and checks.
 - Do not duplicate the same explanation across commit bodies, issue comments, and PR bodies. Do not post routine unchanged-status comments.
 
 ## Handle a discovery
 
 - Fix a small in-scope defect inline and note its reason at the next checkpoint if future work needs to know.
-- If a discovery widens scope or belongs to another repo, preserve the discussion and open a linked follow-up issue (`#N` or `owner/repo#N`).
+- If an audit or investigation uncovers a real bug, architectural gap, or out-of-scope follow-up (including in another repo), file and link the issue proactively (`#N` or `owner/repo#N`) rather than leaving it only in chat.
 - Use a prerequisite branch/PR only when implementation truly blocks current work. Never open a stacked PR merely to record an observation.
 - Update the tracking issue summary when a discovery changes a decision, blocker, or next action.
 

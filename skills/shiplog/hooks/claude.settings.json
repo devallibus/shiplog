@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/skills/shiplog/scripts/shiplog-hook.mjs session-start",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/skills/shiplog/scripts/shiplog-hook.mjs pre-compact",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/skills/shiplog/scripts/shiplog-hook.mjs stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

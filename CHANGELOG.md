@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0
+
+Proactive-by-default tracking, atomic writer CLI (`shiplog-write.mjs`), and opt-in lifecycle hooks (`shiplog-hook.mjs`) for Claude Code and Antigravity ([#177](https://github.com/devallibus/shiplog/issues/177)).
+
+### Added
+
+- `skills/shiplog/scripts/shiplog-write.mjs` + `tests/writer/run.sh`: Zero-dependency cross-platform atomic writer (`source`, `decide`, `state`, `capture`) with `-R OWNER/REPO` support, PowerShell-safe OS temp JSON payloads, dynamic backtick fencing, envelope normalization, and automatic Decisions-table linking in `kind: state` issue bodies.
+- `skills/shiplog/scripts/shiplog-hook.mjs`, `skills/shiplog/references/hooks.md`, `skills/shiplog/hooks/antigravity.hooks.json`, `skills/shiplog/hooks/claude.settings.json`, and `tests/hooks/run.sh`: Opt-in lifecycle hooks for `SessionStart` (injects active branch, compact `docs/memory/` brief, and open issue index), `PreCompact`, and loop-safe `Stop` drift checks supporting both Antigravity camelCase protojson and Claude Code JSON contracts.
+- Added PowerShell `--help` smoke checks for `shiplog-write.mjs` and `shiplog-hook.mjs` in `.github/workflows/ci.yml`.
+
+### Changed
+
+- `skills/shiplog/SKILL.md` and `skills/shiplog/references/workflow.md`: Replaced passive trigger wording with proactive-by-default same-turn capture triggers (user constraints/rejections/pivots, proactive bug/gap filing, pre-handoff/pre-compaction flush) while keeping `[omitted at user's request]` opt-outs.
+- `skills/shiplog/references/records.md`, `commands/shiplog/capture.md`, `skills/shiplog-memory/SKILL.md`, `README.md`, and `CONTRIBUTING.md`: Documented `shiplog-write.mjs`, lifecycle hooks, Decisions tables, and workspace-local (`.agents/skills/` + `.claude/skills/`) vs global installation.
+
 ## 0.8.0
 
 Central Memory companion skill (`shiplog-memory`) and core reader closed-issue / local-doc recall ([#175](https://github.com/devallibus/shiplog/issues/175)).

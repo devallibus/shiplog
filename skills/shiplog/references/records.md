@@ -73,7 +73,9 @@ summary: One sentence describing the current work.
 Intended outcome and hard constraints.
 
 ## Current decisions
-- Decision (accepted or proposed) — [source](#issuecomment-...) or `docs/decisions/...`.
+| Title | Decision | Status | Source |
+|---|---|---|---|
+| Short topic | Accepted or locked rule | accepted | [source](#issuecomment-...) |
 
 ## Tasks
 - [ ] T1: Concrete action and completion check.
@@ -128,24 +130,18 @@ Checks run, results, and unverified gaps.
 Closes #N
 ```
 
-## Shell-safe writing (Windows, macOS, Linux)
+## Atomic writer CLI (`scripts/shiplog-write.mjs`)
 
-- **Never put temp files in the repository root** and never commit them. Use the OS temp directory and delete each file immediately after posting.
-- Always pass multiline issue, comment, PR, and commit text via `--body-file FILE` or `git commit -F FILE` — never inline quotes or shell heredocs.
-- In PowerShell, use a single-quoted `@'...'@` here-string (keeps backticks and `$vars` literal) and `[IO.File]::WriteAllText` (UTF-8 without BOM):
+Prefer the zero-dependency cross-platform writer (Node.js 18+, authenticated `gh`, optional `-R OWNER/REPO`) over manual `gh` quoting rituals. It writes payloads via OS temp JSON files, cleans them up automatically, preserves inner code fences, and keeps `kind: source` and `kind: state` atomically linked:
 
-```powershell
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "shiplog-$([guid]::NewGuid().ToString('N')).md"
-$body = @'
-<!-- shiplog:
-kind: source
-summary: Example literal body.
--->
-Body with `code` and $variables kept literal.
-'@
-[IO.File]::WriteAllText($tmp, $body)
-gh issue comment N --body-file $tmp
-Remove-Item $tmp
+```bash
+node scripts/shiplog-write.mjs source N --speaker user --summary "..." (--body-file FILE | --stdin) [--json]
+node scripts/shiplog-write.mjs decide N --title "..." --decision "..." --source-url URL [--status locked] [--json]
+node scripts/shiplog-write.mjs state N --summary "..." (--body-file FILE | --stdin) [--json]
+node scripts/shiplog-write.mjs capture N --speaker user --summary "..." --stdin --title "..." --decision "..." [--json]
 ```
 
-Prefer native MCP issue/PR tools when available in the host runtime — they bypass shell quoting completely.
+## Shell-safe writing (manual fallback)
+
+- **Never put temp files in the repository root** and never commit them. Use the OS temp directory and delete each file immediately after posting.
+- When posting manually outside `scripts/shiplog-write.mjs` or native MCP tools, always pass multiline text via `--body-file FILE` or `git commit -F FILE` — never inline quotes or shell heredocs. In PowerShell, use a single-quoted `@'...'@` here-string and `[IO.File]::WriteAllText($tmp, $body)` (UTF-8 without BOM), then `Remove-Item $tmp`.
