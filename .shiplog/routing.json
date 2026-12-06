@@ -1,0 +1,75 @@
+{
+  "$comment": [
+    "shiplog-waves routing override (repo scope).",
+    "Layers, highest wins: <repo>/.shiplog/routing.json > $SHIPLOG_HOME/routing.json (default ~/.shiplog/routing.json) > cached manifest > shipped data/models.json.",
+    "Objects merge key by key, arrays replace, null removes a key, and keys starting with $ are ignored.",
+    "Copy what you need from $examples into the real keys below, then run: node skills/shiplog-waves/scripts/shiplog-route.mjs validate <this file>"
+  ],
+  "schema_version": 1,
+  "profiles": {},
+  "models": {},
+  "$examples": {
+    "default_coordinator": "claude-opus-5-5",
+    "disabled_providers": [
+      "antigravity"
+    ],
+    "disabled_models": [
+      "gpt-6.2-sol"
+    ],
+    "sync_enabled": false,
+    "manifest_url": "https://example.com/your-team/models.json",
+    "models": {
+      "acme-coder-2": {
+        "vendor": "acme",
+        "label": "Acme Coder 2",
+        "review_identity": "acme/coder-2",
+        "default_effort": "medium",
+        "sweet_spot": "Your notes on what this model is good at.",
+        "caveats": [
+          "Your notes on where it struggles."
+        ],
+        "bindings": {
+          "t3": {
+            "providerInstanceId": "opencode",
+            "model": "acme-coder-2",
+            "option_key": "effort",
+            "values": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        }
+      }
+    },
+    "profiles": {
+      "rust-systems": {
+        "description": "Unsafe Rust, FFI, and lock-free code.",
+        "fallback": "chain",
+        "candidates": [
+          {
+            "model": "gpt-6.2-astra",
+            "effort": "high",
+            "escalate_effort": "xhigh"
+          },
+          {
+            "model": "acme-coder-2",
+            "effort": "high"
+          }
+        ]
+      },
+      "code": {
+        "candidates": [
+          {
+            "model": "claude-sonnet-5-5",
+            "effort": "high"
+          },
+          {
+            "model": "gpt-6.2-sol",
+            "effort": "medium"
+          }
+        ]
+      }
+    }
+  }
+}

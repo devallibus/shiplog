@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0
+
+Executable multi-model routing, T3 Code & Claude App coordinator/child orchestration, atomic issue filing (`open`/`note`), chronological Git + GitHub `timeline`, and Codex/T3/active-issue hook upgrades ([#179](https://github.com/devallibus/shiplog/issues/179), [#180](https://github.com/devallibus/shiplog/issues/180), [#181](https://github.com/devallibus/shiplog/issues/181), [#182](https://github.com/devallibus/shiplog/issues/182)).
+
+### Added
+
+- `skills/shiplog-waves/scripts/shiplog-route.mjs`, `skills/shiplog-waves/data/models.json`, `skills/shiplog-waves/references/{routing,runtimes}.md`, `commands/shiplog/waves.md` (`/shiplog:waves`), `.shiplog/routing.json`, and `tests/router/run.sh`: Zero-dependency executable model router (`profiles`, `models`, `pick`, `init`, `validate`, `sync`) with 8 canonical task profiles, curated practitioner cards, 4-layer user/team configuration (`.shiplog/routing.json` > `~/.shiplog/routing.json` > `~/.shiplog/cache/models.json` > shipped `data/models.json`), custom models/profiles, `disabled_providers`/`disabled_models`, `default_coordinator`, live T3 `orchestrator_capabilities` intersection with effort clamping and multi-binding fallback, `--exclude-authors` cross-vendor review selection, and T3 Code / Claude App / Codex playbooks ([#182](https://github.com/devallibus/shiplog/issues/182)).
+- `shiplog-write.mjs open` and `note`: Atomic issue filing with trusted-author-only open-issue deduplication (exit code `4` on match unless `--no-dedupe`), optional initial `kind: source` comment + decision-table linking, and enveloped `decision`/`handoff` comments ([#180](https://github.com/devallibus/shiplog/issues/180)).
+- `shiplog-read.mjs timeline <N | TEXT> [--limit N] [--offline] [--json]`: Chronological through-line stitching GitHub issues, PRs, trusted comments, and review verdicts with local git commits, parsed `Authored-by:`/`Co-Authored-By:` model trailers, and `docs/{memory,decisions,research}/` citations, with full `--offline` local degradation ([#181](https://github.com/devallibus/shiplog/issues/181)).
+- Added `shiplog-route.mjs --help` to the Windows PowerShell CLI smoke check in `.github/workflows/ci.yml`.
+
+### Changed
+
+- `skills/shiplog/scripts/shiplog-hook.mjs` and `skills/shiplog/references/hooks.md`: Added `--host codex` + auto-detection, active `issue/<N>-*` highlight and `shiplog-route.mjs` hint on `session-start`, non-blocking dirty/ahead issue-branch capture reminders on `pre-compact`/`stop` (keeping `--block` scoped strictly to deterministic `docs/memory/` drift), and T3 Code / Claude App / Codex setup docs ([#180](https://github.com/devallibus/shiplog/issues/180)).
+- Evolved `skills/shiplog-waves/SKILL.md` in place with Mode A (scoped lane worker) vs Mode B (dedicated issue owner) contracts, coordinator single-writer rules, and 2-tier auto-dispatch guardrails ([#182](https://github.com/devallibus/shiplog/issues/182)).
+- Updated `skills/shiplog/SKILL.md`, `skills/shiplog/references/{workflow,records,retrieval}.md`, `skills/shiplog-review/SKILL.md`, `commands/shiplog/{plan,lookup}.md`, `README.md`, and `CONTRIBUTING.md` ([#179](https://github.com/devallibus/shiplog/issues/179)).
+
 ## 0.9.0
 
 Proactive-by-default tracking, atomic writer CLI (`shiplog-write.mjs`), and opt-in lifecycle hooks (`shiplog-hook.mjs`) for Claude Code and Antigravity ([#177](https://github.com/devallibus/shiplog/issues/177)).
