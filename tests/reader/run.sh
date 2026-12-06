@@ -146,6 +146,7 @@ cat <<'EOF' >"$work/bin/gh-stub.mjs"
 import fs from "node:fs";
 const args = process.argv.slice(2);
 const fx = process.env.SHIPLOG_TEST_FX;
+if (process.env.SHIPLOG_TEST_GH_LOG) fs.appendFileSync(process.env.SHIPLOG_TEST_GH_LOG, JSON.stringify(args) + "\n");
 if (args[0] === "auth" && args[1] === "token") {
   console.log("stub-token");
   process.exit(0);
@@ -156,6 +157,44 @@ if (args[0] === "repo" && args[1] === "view") {
 }
 if (args[0] === "api") {
   const ep = args.find((a) => a.startsWith("repos/") || a.startsWith("search/")) || "";
+  const date = (day) => `2026-01-${String(day).padStart(2, "0")}T00:00:00Z`;
+  const envelope = (kind, summary) => `<!-- shiplog:\nkind: ${kind}\nsummary: ${summary}\n-->`;
+  const issue = (number, title, body, day, extra = {}) => ({
+    number, title, body, created_at: date(day), user: { login: "sam" }, author_association: "OWNER",
+    html_url: `https://github.com/o/r/issues/${number}`, ...extra,
+  });
+  const original = issue(42, "Routes", envelope("state", "Routing policy"), 1, { updated_at: date(8) });
+  const linked = issue(44, "Routes patch", "Closes #42", 6, { pull_request: {}, state: "closed" });
+  const outsider = issue(45, "Secret routing", "Secret #42", 2, { author_association: "NONE" });
+  const record = (id, body, day, association) => ({
+    body, created_at: date(day), user: { login: "lee" }, author_association: association,
+    html_url: `https://github.com/o/r/issues/42#issuecomment-${id}`,
+  });
+  const responses = {
+    "repos/o/r/issues/42": original,
+    "repos/o/r/issues/44": linked,
+    "repos/o/r/issues/45": outsider,
+    "repos/o/r/issues/42/comments?per_page=100": [
+      [record(2, envelope("source", "Original request"), 2, "MEMBER")],
+      [record(3, envelope("decision", "Use\tpaths ==>\x1b"), 3, "COLLABORATOR"),
+       record(4, "Reviewed-by: example/reviewer (tool)", 4, "OWNER"),
+       record(5, envelope("handoff", "Secret comment"), 5, "CONTRIBUTOR")],
+    ],
+    "repos/o/r/issues/44/comments?per_page=100": [],
+    "repos/o/r/issues/45/comments?per_page=100": [],
+    "repos/o/r/pulls/44/reviews?per_page=100": [[
+      { ...record(6, "Looks good", 7, "MEMBER"), state: "APPROVED", submitted_at: date(7) },
+      { ...record(7, "Secret review", 8, "NONE"), state: "APPROVED", submitted_at: date(8) },
+    ]],
+    "repos/o/r/issues?state=all&per_page=100&page=1": [
+      outsider, linked, issue(46, "Boundary", "Closes #420", 1),
+      issue(47, "Another project", "Closes other/repo#42", 2), original,
+    ],
+  };
+  if (Object.hasOwn(responses, ep)) {
+    console.log(JSON.stringify(responses[ep]));
+    process.exit(0);
+  }
   if (ep.startsWith("repos/o/r/issues?state=open")) {
     console.log(fs.readFileSync(fx + "/issues-api.json", "utf8"));
     process.exit(0);
@@ -348,6 +387,103 @@ if run_live index --since 2026-02-30 >/dev/null 2>&1; then
 else
   check "live index --since invalid calendar date: rejected" ok ok
 fi
+
+# Give the timeline distinct author, committer, and file dates.
+(
+  cd "$mockrepo"
+  git remote add origin https://github.com/o/r.git
+  mkdir -p src
+  printf 'one\n' >src/routing.txt
+  git add src
+  GIT_AUTHOR_DATE=2026-01-04T01:00:00+02:00 GIT_COMMITTER_DATE=2026-01-05T00:00:00Z \
+    git commit -qm "Choose a route" -m "Addresses #42" \
+    -m "$(printf 'Authored-by: example/one (tool)\nCo-Authored-By: example/two (tool)')"
+  printf '# Route choice\n\nRouting changes for #42.\n' >docs/decisions/route.md
+  printf 'Only #420.\n' >docs/boundary.md
+  git add docs
+  GIT_AUTHOR_DATE=2026-01-06T00:00:00Z GIT_COMMITTER_DATE=2026-01-07T00:00:00Z \
+    git commit -qm "Record #420"
+  printf 'Routing draft for #42.\nSee o/r#43.\n' >docs/draft.md
+  node -e 'const t = new Date("2026-01-09T00:00:00Z"); require("fs").utimesSync("docs/draft.md", t, t)'
+)
+
+# Read complete JSON outputs so count, order, and structured fields are checked together.
+timeline="$work/timeline.json"
+read_events() { node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log($1)" <"$timeline"; }
+run_live timeline 0042 --json >"$timeline"
+check "timeline: numeric target, mode, repo, and total" "42 number false o/r 8" \
+  "$(read_events '[r.target, r.mode, r.offline, r.repo, r.total].join(" ")')"
+check "timeline: exact chronology across time zones and sources" \
+  "issue:created comment:source comment:decision commit: review:review pr:linked doc: doc:" \
+  "$(read_events 'r.events.map(e => e.type + ":" + (e.action || e.kind || "")).join(" ")')"
+check "timeline: issue summary, review identity, linked PR" "Routing policy | example/reviewer (tool) | 44" \
+  "$(read_events '[r.events[0].summary, r.events[4].reviewer, r.events[5].number].join(" | ")')"
+check "timeline: sanitized summary and GitHub trust" "Use paths = > trusted" \
+  "$(read_events 'r.events[2].summary + " " + r.events[2].trust')"
+check "timeline: suppress outsider records, #420 and foreign references" "false" \
+  "$(read_events '/Secret|#420|Another project/.test(JSON.stringify(r))')"
+check "timeline: actual trailer keys and model names" \
+  "Authored-by,Co-Authored-By | example/one (tool),example/two (tool)" \
+  "$(read_events 'r.events[3].trailers.map(t => t.key).join(",") + " | " + r.events[3].authors.join(",")')"
+check "timeline: local author timestamp, short SHA and subject" "true" \
+  "$(read_events 'r.events[3].timestamp === "2026-01-04T01:00:00+02:00" && /^[0-9a-f]+$/.test(r.events[3].sha) && r.events[3].subject === "Choose a route"')"
+check "timeline: citation line, text, file commit date, untracked mtime" \
+  "docs/decisions/route.md:3 Routing changes for #42. 2026-01-07 2026-01-09" \
+  "$(read_events 'r.events[6].path + ":" + r.events[6].line + " " + r.events[6].snippet + " " + r.events.slice(-2).map(e => e.timestamp.slice(0, 10)).join(" ")')"
+
+run_live timeline RoUtInG --json >"$timeline"
+check "timeline: topic envelope, changed path, docs, and last issue update" \
+  "topic issue:created commit: doc: issue:updated doc:" \
+  "$(read_events 'r.mode + " " + r.events.map(e => e.type + ":" + (e.action || "")).join(" ")')"
+run_live timeline 42 --limit 2 --json >"$timeline"
+check "timeline: newest events in chronological order with full count" "8 docs/decisions/route.md docs/draft.md" \
+  "$(read_events 'r.total + " " + r.events.map(e => e.path).join(" ")')"
+
+gh_log=$(native_path "$work/gh.log")
+: >"$work/gh.log"
+SHIPLOG_TEST_GH_LOG="$gh_log" run_live timeline 42 --offline --json >"$timeline"
+check "offline timeline: zero gh calls" "0" "$(wc -c <"$work/gh.log" | tr -d ' ')"
+check "offline timeline: commits, model trailers, and both citations" \
+  "true example/one (tool),example/two (tool) docs/decisions/route.md docs/draft.md" \
+  "$(read_events '[r.offline, r.events[0].authors, ...r.events.slice(1).map(e => e.path)].join(" ")')"
+run_live -R o/r timeline 42 --json >"$timeline"
+check "timeline: explicit -R skips local events" "issue comment comment review pr" \
+  "$(read_events 'r.events.map(e => e.type).join(" ")')"
+run_live -R o/r timeline 44 --json >"$timeline"
+check "timeline: only submitted trusted native PR reviews" "2 review APPROVED Looks good" \
+  "$(read_events '[r.total, r.events[1].type, r.events[1].state, r.events[1].summary].join(" ")')"
+run_live -R o/r timeline 45 --json >"$timeline"
+check "timeline: suppress untrusted target issue" "0" "$(read_events 'r.total')"
+(
+  cd "$work"
+  GH_REPO='' SHIPLOG_GH_STUB="$stub_path" SHIPLOG_TEST_GH_LOG="$gh_log" node "$reader" timeline 42 --offline --json
+) >"$timeline"
+check "offline timeline: outside git with no repository selected" "true" \
+  "$(read_events 'r.repo === null && r.total === 0 && r.events.length === 0')"
+check "offline timeline: no repository or authentication lookup" "0" "$(wc -c <"$work/gh.log" | tr -d ' ')"
+(
+  cd "$mockrepo"
+  GH_REPO='' SHIPLOG_GH_STUB="$stub_path" SHIPLOG_TEST_GH_LOG="$gh_log" node "$reader" timeline 43 --offline --json
+) >"$timeline"
+check "offline timeline: recognize a qualified citation from the GitHub origin" "o/r 1 docs/draft.md 2" \
+  "$(read_events '[r.repo, r.total, r.events[0].path, r.events[0].line].join(" ")')"
+check "timeline: readable TSV citation" \
+  "$(row '2026-01-09T00:00:00.000Z|doc|docs/draft.md:1|Routing draft for #42.')" \
+  "$(run_live timeline 42 --offline --limit 1 | tail -n 1)"
+
+bad_timeline() {
+  if run_live timeline "$@" >/dev/null 2>&1; then check "reject timeline $*" "non-zero" "0"
+  else check "reject timeline $*" ok ok; fi
+}
+bad_timeline --json
+bad_timeline '  '
+bad_timeline 42 --bad-flag
+bad_timeline 42 --limit
+bad_timeline 42 --limit --json
+bad_timeline 42 --limit 0
+bad_timeline 42 --limit 101
+bad_timeline 42 --limit 2.5
+bad_timeline 42 extra
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -24,6 +24,8 @@ function usage() {
                              exact text of one comment, or every trusted
                              \`kind: source\` comment on N when none is given
   search TEXT [--limit N]    issues, PRs (with trust + matching line), commits, and local docs
+  timeline N|TEXT [--limit N] [--offline] [--json]
+                             newest matching events in chronological order (1..100, default 50)
 
 Output columns (tab-separated):
   index:   number type author trust kind tasks labels title summary
@@ -187,6 +189,7 @@ export function parseBody(rawBody) {
   let summary = "";
   let storedCountIgnored = false;
   let first = "";
+  let reviewer = "";
 
   let gt = 0, gd = 0;
   const gopen = [];
@@ -250,6 +253,7 @@ export function parseBody(rawBody) {
       continue;
     }
     if (!first && t !== "") first = safe(t);
+    if (!reviewer) reviewer = t.match(/^Reviewed-by:[ \t]+(.+)/i)?.[1]?.trim() || "";
 
     // Collect explicit cross-references outside code fences/comments
     for (const m of t.matchAll(/\b(?:closes|fixes|addresses|pr|issue)\s+(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#([0-9]+)\b/gi)) {
@@ -298,6 +302,7 @@ export function parseBody(rawBody) {
     envLines,
     storedCountIgnored,
     first,
+    reviewer,
     tasks,
     secseen,
     openTasks,
@@ -671,8 +676,7 @@ function walkDocsMarkdown(dir, rootDir, out = []) {
   return out;
 }
 
-function searchLocalDocs(query, limit) {
-  const rootDir = process.cwd();
+function docsMarkdown(rootDir) {
   const docsDir = path.join(rootDir, "docs");
   let stat;
   try {
@@ -681,7 +685,10 @@ function searchLocalDocs(query, limit) {
     return [];
   }
   if (!stat.isDirectory() || stat.isSymbolicLink()) return [];
+  return walkDocsMarkdown(docsDir, rootDir);
+}
 
+function searchLocalDocs(query, limit) {
   const q = query.trim().toLowerCase();
   const words = q.split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -691,7 +698,7 @@ function searchLocalDocs(query, limit) {
     return clean.length > 100 ? clean.slice(0, 97) + "..." : clean;
   };
 
-  const files = walkDocsMarkdown(docsDir, rootDir);
+  const files = docsMarkdown(process.cwd());
   const hits = [];
   for (const { full, rel } of files) {
     let raw;
@@ -795,6 +802,190 @@ function cmdSearch(repo, args, explicitRepo = false) {
     for (const hit of searchLocalDocs(text, limit)) {
       console.log(`doc\t${hit.rel}:${hit.line}\t${hit.snippet}`);
     }
+  }
+}
+
+function timelineText(value) {
+  return oneLine(value).replace(/==>/g, "= >");
+}
+
+function githubTimeline(slug, target, numeric, matches) {
+  const events = [];
+  const base = `repos/${slug}`;
+  const pages = (endpoint) => flattenPages(ghJson(["api", "--paginate", "--slurp", endpoint]));
+
+  function add(raw, timestamp, fields) {
+    if (!Number.isFinite(Date.parse(timestamp))) return;
+    events.push({
+      timestamp: timelineText(timestamp), author: timelineText(raw.user?.login || "ghost"), trust: "trusted",
+      url: timelineText(raw.html_url), ...fields,
+    });
+  }
+
+  function issue(raw, action) {
+    const body = parseBody(raw.body);
+    const fields = {
+      type: raw.pull_request ? "pr" : "issue", action, number: raw.number,
+      title: timelineText(raw.title), kind: timelineText(body.kind),
+      summary: timelineText(body.summary || raw.title),
+    };
+    add(raw, raw.created_at, fields);
+    if (!numeric && raw.updated_at && raw.updated_at !== raw.created_at) {
+      add(raw, raw.updated_at, { ...fields, action: "updated" });
+    }
+  }
+
+  if (numeric) {
+    const endpoint = `${base}/issues/${target}`;
+    const item = ghJson(["api", endpoint]);
+    if (TRUSTED.has(item.author_association)) issue(item, "created");
+    for (const raw of pages(`${endpoint}/comments?per_page=100`)) {
+      if (!TRUSTED.has(raw.author_association)) continue;
+      const { kind, summary, first, reviewer } = parseBody(raw.body);
+      if (!kind && !reviewer) continue;
+      add(raw, raw.created_at, {
+        type: kind ? "comment" : "review", kind: timelineText(kind || "review"),
+        summary: timelineText(summary || reviewer || first), reviewer: timelineText(reviewer),
+      });
+    }
+    if (item.pull_request) {
+      for (const raw of pages(`${base}/pulls/${target}/reviews?per_page=100`)) {
+        if (!TRUSTED.has(raw.author_association) || !raw.submitted_at) continue;
+        const { summary, first, reviewer } = parseBody(raw.body);
+        add(raw, raw.submitted_at, {
+          type: "review", kind: "review", state: timelineText(raw.state),
+          summary: timelineText(summary || first || raw.state), reviewer: timelineText(reviewer),
+        });
+      }
+    }
+  }
+
+  // The Issues API includes pull requests. Read all pages before applying the output limit.
+  for (let page = 1; ; page++) {
+    const items = ghJson(["api", `${base}/issues?state=all&per_page=100&page=${page}`]);
+    for (const raw of items) {
+      if (!TRUSTED.has(raw.author_association) || (numeric && String(raw.number) === target)) continue;
+      if (matches(raw.title || "") || matches(raw.body || "")) issue(raw, numeric ? "linked" : "created");
+    }
+    if (items.length < 100) break;
+  }
+  return events;
+}
+
+function optionalGit(args) {
+  try {
+    return execFileSync("git", args, {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    }).replace(/\r?\n$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function localTimeline(target, numeric, matches) {
+  const root = optionalGit(["rev-parse", "--show-toplevel"]);
+  const git = (...args) => runCmd("git", ["-C", root, ...args]);
+  const events = [];
+  const tracked = new Set();
+  if (root) {
+    const format = "--format=%aI%x00%h%x00%an%x00%s%x00%B%x00%(trailers:only,unfold)";
+    const seen = new Set();
+    function commits(args, byPath) {
+      const fields = git("log", "--all", "--no-notes", "--no-show-signature", "-z", format, ...args).split("\0");
+      for (let i = 0; i + 5 < fields.length; i += 6) {
+        const [timestamp, sha, author, subject, body, footer] = fields.slice(i, i + 6);
+        if (seen.has(sha) || (!byPath && !matches(body))) continue;
+        seen.add(sha);
+        const trailers = [];
+        for (const line of footer.split("\n")) {
+          const m = /^(Authored-by|Co-Authored-By):\s*(.+)$/i.exec(line);
+          if (m) trailers.push({ key: /^co-/i.test(m[1]) ? "Co-Authored-By" : "Authored-by", value: timelineText(m[2]) });
+        }
+        events.push({
+          timestamp, type: "commit", sha, author: timelineText(author), subject: timelineText(subject),
+          trailers, authors: trailers.map((t) => t.value),
+        });
+      }
+    }
+    commits(numeric ? ["-E", `--grep=#0*${target}([^[:alnum:]_]|$)`, "--"] : ["-i", "-F", `--grep=${target}`, "--"], false);
+    if (!numeric) {
+      // Git's default path wildcard spans directories. Escape literal query metacharacters.
+      const pattern = target.replace(/[\\*?\[\]]/g, "\\$&");
+      commits(["--full-history", "--", `:(icase)*${pattern}*`], true);
+    }
+    for (const file of git("ls-files", "-z", "--", "docs").split("\0")) tracked.add(file);
+  }
+
+  for (const { full, rel } of docsMarkdown(root || process.cwd())) {
+    let lines;
+    try {
+      lines = fs.readFileSync(full, "utf8").split(/\r\n?|\n/);
+    } catch {
+      continue;
+    }
+    const indexes = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (matches(lines[i])) indexes.push(i);
+    }
+    if (!numeric && !indexes.length && matches(rel)) {
+      indexes.push(Math.max(0, lines.findIndex((line) => line.trim())));
+    }
+    if (!indexes.length) continue;
+    const lastCommit = tracked.has(rel) && git("--literal-pathspecs", "log", "-1", "--format=%cI", "--ignore-missing", "HEAD", "--", rel).trim();
+    const timestamp = lastCommit || fs.statSync(full).mtime.toISOString();
+    for (const i of indexes) {
+      events.push({ timestamp, type: "doc", path: timelineText(rel), line: i + 1, snippet: timelineText(lines[i]).slice(0, 160) });
+    }
+  }
+  return events;
+}
+
+function cmdTimeline(repo, args, explicitRepo) {
+  let limit = 50;
+  let offline = false;
+  let json = false;
+  let target;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--limit") limit = parseLimit(args[++i], 100);
+    else if (arg === "--offline") offline = true;
+    else if (arg === "--json") json = true;
+    else if (arg.startsWith("-") || target !== undefined) die(`timeline: unexpected argument '${timelineText(arg)}'`);
+    else target = arg.trim();
+  }
+  if (!target) die("usage: timeline N|TEXT [--limit N] [--offline] [--json]");
+  const numeric = /^[0-9]+$/.test(target);
+  if (numeric) target = needNumber(target);
+  let slug;
+  if (!offline) slug = ensureGh(repo);
+  else if (repo) slug = validateRepoSlug(repo);
+  else {
+    const origin = optionalGit(["remote", "get-url", "origin"]);
+    slug = origin.match(/(?:^|[@/])github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i)?.[1] || null;
+  }
+  const ref = numeric && new RegExp(`(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#0*${target}\\b`, "gi");
+  const query = target.toLowerCase();
+  const matches = numeric
+    ? (s) => Array.from(s.matchAll(ref)).some((m) => !m[1] || m[1].toLowerCase() === slug?.toLowerCase())
+    : (s) => s.toLowerCase().includes(query);
+  const events = offline ? [] : githubTimeline(slug, target, numeric, matches);
+  if (!explicitRepo) {
+    for (const event of localTimeline(target, numeric, matches)) events.push(event);
+  }
+  // Sort instants across UTC offsets. Use the record identity to break ties.
+  const identity = (e) => [e.type, e.url || e.sha || e.path, e.action || ""].join("\t");
+  events.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) ||
+    (identity(a) < identity(b) ? -1 : identity(a) > identity(b) ? 1 : (a.line || 0) - (b.line || 0)));
+  const latest = events.slice(-limit);
+  if (json) {
+    console.log(JSON.stringify({ target: timelineText(target), mode: numeric ? "number" : "topic", offline, repo: slug, total: events.length, events: latest }));
+    return;
+  }
+  console.log("timestamp\ttype\treference\tdetails");
+  for (const e of latest) {
+    const reference = e.url || e.sha || `${e.path}:${e.line}`;
+    const details = [e.action, e.kind, e.state, e.author, e.summary || e.subject || e.snippet, e.reviewer, ...(e.authors || [])];
+    console.log([e.timestamp, e.type, reference, [...new Set(details.filter(Boolean))].join(" | ")].join("\t"));
   }
 }
 
@@ -915,6 +1106,9 @@ if (isMain) {
       break;
     case "search":
       cmdSearch(repo, argv, explicitRepo);
+      break;
+    case "timeline":
+      cmdTimeline(repo, argv, explicitRepo);
       break;
     case "parse-file":
       cmdParseFile(argv);
