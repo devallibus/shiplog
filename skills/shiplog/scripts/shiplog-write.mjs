@@ -760,7 +760,7 @@ export function findTrustedDuplicate(items, { title, query }) {
       return it;
     } else {
       const [short, long] = have.length <= wantTitle.length ? [have, wantTitle] : [wantTitle, have];
-      if (short.split(" ").length >= 3 && long.includes(short)) return it;
+      if (short.split(" ").length >= 3 && ` ${long} `.includes(` ${short} `)) return it;
     }
   }
   return null;

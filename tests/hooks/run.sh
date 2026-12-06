@@ -224,7 +224,9 @@ check "auto-detects Codex from payload turn_id" "yes" "$(node -e '
   console.log(d.hookSpecificOutput && d.hookSpecificOutput.hookEventName === "SessionStart" ? "yes" : "no");
 ' "$codex_payload")"
 plain_start=$(printf '{"cwd":"%s"}' "$repo_native" | env -u CODEX_THREAD_ID -u CODEX_HOME node "$hook_path" session-start --offline)
-check "no host signals still falls back to plain text" "yes" "$(case "$plain_start" in '[shiplog SessionStart'*) echo yes ;; *) echo no ;; esac)"
+plain_ok=no
+case "$plain_start" in '[shiplog SessionStart'*) plain_ok=yes ;; esac
+check "no host signals still falls back to plain text" "yes" "$plain_ok"
 
 # 8c. Second repo on issue/88-active: route hint, non-matching issue, dirty/ahead capture reminders
 repo2="$work/repo2"

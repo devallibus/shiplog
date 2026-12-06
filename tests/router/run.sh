@@ -54,6 +54,10 @@ const log = process.env.NET_LOG;
 const note = (what) => { if (log) fs.appendFileSync(log, what + "\n"); };
 globalThis.fetch = async (url) => {
   note("fetch " + url);
+  const redir = process.env.FETCH_REDIRECT;
+  if (redir && url !== redir) {
+    return new Response(null, { status: 302, headers: { location: redir } });
+  }
   const fixture = process.env.FETCH_FIXTURE;
   if (!fixture) throw new Error("network disabled in tests");
   return new Response(fs.readFileSync(fixture));
@@ -200,6 +204,8 @@ check "disabled provider removes antigravity binding from opus" claudeAgent "$(p
 check "null removes an alias" undefined "$(run "$h1" "$r1" profiles --json | jget aliases.fast-mechanical)"
 check "--repo selects the repo layer from elsewhere" claude-opus-5-5 "$(run "$h1" "$work" pick code --repo "$(native_path "$r1")" --json | jget pick.model)"
 check "models marks disabled vendor-wide provider" yes "$(yes_no contains "$(run "$h1" "$r1" models)" "gpt-6.2-sol")"
+check "models marks antigravity-only model disabled" disabled "$(run "$h1" "$r1" models gemini-4-neon --json | jget status)"
+check "models keeps multi-binding opus enabled when only antigravity disabled" enabled "$(run "$h1" "$r1" models claude-opus-5-5 --json | jget status)"
 
 # vendor names also work in disabled_providers
 h2="$work/home2"; r2="$work/repo2"; mkdir -p "$h2"; new_repo "$r2"
@@ -459,6 +465,19 @@ rm -rf "$h8/cache"
 p=$(run "$h8" "$r8" pick code --sync --json)
 check "pick --sync failure falls back to local layers" claude-sonnet-5-5 "$(printf '%s' "$p" | jget pick.model)"
 check "pick --sync failure is a warning" yes "$(yes_no contains "$p" "sync failed")"
+
+# Custom repo manifest_url cache is isolated from other repos, and https->http redirects fail before fetching http
+h9="$work/home9"; r9a="$work/repo9a"; r9b="$work/repo9b"
+mkdir -p "$h9"; new_repo "$r9a"; new_repo "$r9b"
+printf '{ "schema_version": 1, "manifest_url": "https://team-a.example/models.json" }\n' >"$r9a/.shiplog/routing.json"
+out=$(FETCH_FIXTURE="$man_n" run "$h9" "$r9a" sync --json)
+check "custom repo manifest_url syncs into keyed cache" updated "$(printf '%s' "$out" | jget status)"
+check "custom repo manifest_url applies to repo A" gemini-4-hydrogen "$(run "$h9" "$r9a" pick fast --json | jget pick.model)"
+check "custom repo manifest_url does not poison repo B" claude-haiku-5-5 "$(run "$h9" "$r9b" pick fast --json | jget pick.model)"
+: >"$net_log"
+FETCH_REDIRECT="http://insecure.example/models.json" FETCH_FIXTURE="$man_n" run "$h9" "$r9b" sync --url https://example.invalid/start.json >/dev/null 2>&1 && rc=0 || rc=$?
+check "https->http redirect rejected" 1 "$rc"
+check "https->http redirect never fetches http target" no "$(yes_no grep -q 'http://insecure.example' "$net_log")"
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

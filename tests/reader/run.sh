@@ -397,7 +397,7 @@ fi
   git add src
   GIT_AUTHOR_DATE=2026-01-04T01:00:00+02:00 GIT_COMMITTER_DATE=2026-01-05T00:00:00Z \
     git commit -qm "Choose a route" -m "Addresses #42" \
-    -m "$(printf 'Authored-by: example/one (tool)\nCo-Authored-By: example/two (tool)')"
+    -m "$(printf 'Authored-by: example/one (tool)\n\nCo-Authored-By: example/two (tool)')"
   printf '# Route choice\n\nRouting changes for #42.\n' >docs/decisions/route.md
   printf 'Only #420.\n' >docs/boundary.md
   git add docs

@@ -358,6 +358,9 @@ EOF
 rc=0
 nodedupe_out=$(run_w open --title "Fix flaky login test" --summary "Forced" --no-dedupe --json) || rc=$?
 check "open --no-dedupe files despite a trusted duplicate" "yes" "$([ "$rc" = 0 ] && printf '%s' "$nodedupe_out" | grep -q '"issue":104' && echo yes || echo no)"
+rc=0
+wordbound_out=$(run_w open --title "Fix flaky login testing" --summary "Distinct word boundary" --json) || rc=$?
+check "open 3-word dedupe respects word boundaries" "yes" "$([ "$rc" = 0 ] && printf '%s' "$wordbound_out" | grep -q '"issue":105' && echo yes || echo no)"
 : >"$work/state/open-issues.json"
 printf '[]' >"$work/state/open-issues.json"
 

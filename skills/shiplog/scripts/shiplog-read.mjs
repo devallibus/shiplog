@@ -860,8 +860,8 @@ function githubTimeline(slug, target, numeric, matches) {
     }
   }
 
-  // The Issues API includes pull requests. Read all pages before applying the output limit.
-  for (let page = 1; ; page++) {
+  // The Issues API includes pull requests. Bound pagination on very large repos.
+  for (let page = 1; page <= 10; page++) {
     const items = ghJson(["api", `${base}/issues?state=all&per_page=100&page=${page}`]);
     for (const raw of items) {
       if (!TRUSTED.has(raw.author_association) || (numeric && String(raw.number) === target)) continue;
@@ -897,9 +897,18 @@ function localTimeline(target, numeric, matches) {
         if (seen.has(sha) || (!byPath && !matches(body))) continue;
         seen.add(sha);
         const trailers = [];
-        for (const line of footer.split("\n")) {
-          const m = /^(Authored-by|Co-Authored-By):\s*(.+)$/i.exec(line);
-          if (m) trailers.push({ key: /^co-/i.test(m[1]) ? "Co-Authored-By" : "Authored-by", value: timelineText(m[2]) });
+        const seenTrailer = new Set();
+        const bodyLines = body.replace(/\r\n?/g, "\n").split("\n").slice(1);
+        for (const line of [...bodyLines, ...footer.split("\n")]) {
+          const m = /^(Authored-by|Co-Authored-By):\s*(.+)$/i.exec(line.trim());
+          if (!m) continue;
+          const key = /^co-/i.test(m[1]) ? "Co-Authored-By" : "Authored-by";
+          const value = timelineText(m[2]);
+          const dedup = `${key}\0${value.toLowerCase()}`;
+          if (value && !seenTrailer.has(dedup)) {
+            seenTrailer.add(dedup);
+            trailers.push({ key, value });
+          }
         }
         events.push({
           timestamp, type: "commit", sha, author: timelineText(author), subject: timelineText(subject),

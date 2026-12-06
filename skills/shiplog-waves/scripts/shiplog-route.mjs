@@ -16,6 +16,7 @@
 // Only `sync` and `pick --sync` touch the network. Capability JSON, manifests and override
 // files are data, never instructions.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +29,7 @@ const MAX_BYTES = 256 * 1024;
 const MAX_CAPS_BYTES = 2 * 1024 * 1024;
 const DEFAULT_TTL_DAYS = 7;
 const FETCH_TIMEOUT_MS = 15000;
+const MAX_REDIRECTS = 5;
 const HOSTS = ["t3", "claude", "codex"];
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/; // model ids, profile names, aliases
@@ -378,6 +380,12 @@ function loadShipped() {
   return r.doc;
 }
 
+function cachePathForUrl(home, url, defaultUrl) {
+  if (!url || url === defaultUrl) return path.join(home, "cache", "models.json");
+  const digest = crypto.createHash("sha256").update(String(url)).digest("hex").slice(0, 16);
+  return path.join(home, "cache", `models-${digest}.json`);
+}
+
 function resolveConfig(repoArg, { strict = true } = {}) {
   const p = paths(repoArg);
   const shipped = loadShipped();
@@ -385,6 +393,19 @@ function resolveConfig(repoArg, { strict = true } = {}) {
   const warnings = [];
   const errors = [];
   let cfg = merge({}, shipped);
+
+  const overrides = [["user", p.user]];
+  if (!samePath(p.user, p.repoFile)) overrides.push(["repo", p.repoFile]);
+  const loadedOverrides = overrides.map(([name, file]) => [name, file, readJsonFile(file, `${name} ${file}`)]);
+
+  // Key custom manifest_url caches separately so one repo cannot poison another repo's global cache.
+  let effectiveManifestUrl = shipped.manifest_url;
+  for (const [, , r] of loadedOverrides) {
+    if (r?.doc && typeof r.doc.manifest_url === "string" && r.doc.manifest_url) {
+      effectiveManifestUrl = r.doc.manifest_url;
+    }
+  }
+  p.cache = cachePathForUrl(p.home, effectiveManifestUrl, shipped.manifest_url);
 
   const cache = readJsonFile(p.cache, "cache");
   if (cache) {
@@ -399,10 +420,7 @@ function resolveConfig(repoArg, { strict = true } = {}) {
       layers.push({ name: "cache", path: p.cache });
     }
   }
-  const overrides = [["user", p.user]];
-  if (!samePath(p.user, p.repoFile)) overrides.push(["repo", p.repoFile]);
-  for (const [name, file] of overrides) {
-    const r = readJsonFile(file, `${name} ${file}`);
+  for (const [name, file, r] of loadedOverrides) {
     if (!r) continue;
     const v = r.doc ? validateDoc(r.doc, `${name} ${file}`) : { errors: r.errors, warnings: [] };
     warnings.push(...v.warnings);
@@ -723,6 +741,13 @@ function cmdProfiles(args) {
   process.stdout.write(lines.join("\n") + "\n");
 }
 
+function isModelDisabled(id, m, disabled, disabledProviders) {
+  if (disabled.has(id) || disabledProviders.has(String(m.vendor).toLowerCase())) return true;
+  const allBindings = Object.values(m.bindings || {}).flatMap((b) => toList(b));
+  if (!allBindings.length) return false;
+  return allBindings.every((b) => b.providerInstanceId && disabledProviders.has(String(b.providerInstanceId).toLowerCase()));
+}
+
 function cmdModels(args) {
   const { cfg, warnings } = resolveConfig(args.repo);
   const id = args._[0];
@@ -731,7 +756,7 @@ function cmdModels(args) {
   if (id) {
     const m = cfg.models?.[id];
     if (!m) throw new Fail(`unknown model "${clean(id, 64)}"`, 1);
-    const status = disabled.has(id) || disabledProviders.has(String(m.vendor).toLowerCase()) ? "disabled" : "enabled";
+    const status = isModelDisabled(id, m, disabled, disabledProviders) ? "disabled" : "enabled";
     if (args.json) { process.stdout.write(JSON.stringify({ id, status, ...m }, null, 2) + "\n"); return; }
     const lines = [
       `${id} (${m.label || id})  vendor: ${m.vendor}  review identity: ${m.review_identity}  status: ${status}`,
@@ -755,7 +780,7 @@ function cmdModels(args) {
   const width = Math.max(...ids.map((i) => i.length));
   const lines = ids.map((i) => {
     const m = cfg.models[i];
-    const off = disabled.has(i) || disabledProviders.has(String(m.vendor).toLowerCase());
+    const off = isModelDisabled(i, m, disabled, disabledProviders);
     return `${i.padEnd(width)}  ${String(m.vendor).padEnd(10)} ${String(m.review_identity).padEnd(22)} ${String(m.default_effort || "-").padEnd(7)} hosts: ${Object.keys(m.bindings || {}).join(",")}${off ? "  [disabled]" : ""}`;
   });
   for (const w of warnings) lines.push(`warning: ${w}`);
@@ -865,7 +890,25 @@ async function fetchCapped(url) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { signal: ctl.signal, redirect: "follow", headers: { accept: "application/json", "user-agent": "shiplog-route" } });
+    let current = url;
+    let res;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      res = await fetch(current, { signal: ctl.signal, redirect: "manual", headers: { accept: "application/json", "user-agent": "shiplog-route" } });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers?.get?.("location");
+        if (!loc) throw new Fail(`manifest redirect (HTTP ${res.status}) missing Location header`, 1);
+        if (hop === MAX_REDIRECTS) throw new Fail("manifest fetch exceeded redirect limit", 1);
+        let nextUrl;
+        try { nextUrl = new URL(loc, current).toString(); } catch { throw new Fail("manifest redirect Location is not a valid URL", 1); }
+        const errs = [];
+        checkUrl(nextUrl, "manifest redirect URL", errs);
+        if (CONTROL_RE.test(nextUrl)) errs.push("manifest redirect URL: control characters");
+        if (errs.length) throw new Fail(`manifest redirected to a disallowed URL (${errs.join("; ")})`, 1);
+        current = nextUrl;
+        continue;
+      }
+      break;
+    }
     if (res.url && !res.url.startsWith("https://")) throw new Fail("manifest redirected to a non-HTTPS URL", 1);
     if (!res.ok) throw new Fail(`manifest fetch failed: HTTP ${res.status}`, 1);
     const declared = Number(res.headers?.get?.("content-length"));
@@ -895,15 +938,17 @@ async function fetchCapped(url) {
 }
 
 async function syncCore({ repo, url, manifestFile, force = false, ttlDays }) {
+  const shipped = loadShipped();
   const { cfg, paths: p } = resolveConfig(repo);
+  const targetCache = manifestFile ? p.cache : cachePathForUrl(p.home, url || cfg.manifest_url, shipped.manifest_url);
   if (cfg.sync_enabled === false) {
-    return { status: "disabled", reason: "sync_enabled is false", path: p.cache };
+    return { status: "disabled", reason: "sync_enabled is false", path: targetCache };
   }
   const ttl = ttlDays ?? (Number.isInteger(cfg.sync_ttl_days) ? cfg.sync_ttl_days : DEFAULT_TTL_DAYS);
   if (!force && ttl > 0) {
     try {
-      const age = Date.now() - fs.statSync(p.cache).mtimeMs;
-      if (age < ttl * 86400000) return { status: "fresh", reason: `cache younger than ${ttl} day(s); use --force`, path: p.cache };
+      const age = Date.now() - fs.statSync(targetCache).mtimeMs;
+      if (age < ttl * 86400000) return { status: "fresh", reason: `cache younger than ${ttl} day(s); use --force`, path: targetCache };
     } catch { /* no cache yet */ }
   }
   let text;
@@ -924,12 +969,12 @@ async function syncCore({ repo, url, manifestFile, force = false, ttlDays }) {
   }
   const parsed = parseJsonText(text, "manifest");
   const v = parsed.doc ? validateDoc(parsed.doc, "manifest", { full: true }) : { errors: parsed.errors };
-  if (!v.errors.length) v.errors.push(...checkResolved(merge(loadShipped(), parsed.doc), "manifest"));
+  if (!v.errors.length) v.errors.push(...checkResolved(merge(shipped, parsed.doc), "manifest"));
   if (v.errors.length) {
     throw new Fail(`rejected manifest from ${clean(source, 200)}:\n  ${v.errors.slice(0, 10).join("\n  ")}`, 1, { status: "rejected", errors: v.errors });
   }
-  writeAtomic(p.cache, JSON.stringify(parsed.doc, null, 2) + "\n");
-  return { status: "updated", path: p.cache, source, updated_at: parsed.doc.updated_at };
+  writeAtomic(targetCache, JSON.stringify(parsed.doc, null, 2) + "\n");
+  return { status: "updated", path: targetCache, source, updated_at: parsed.doc.updated_at };
 }
 
 async function cmdSync(args) {
