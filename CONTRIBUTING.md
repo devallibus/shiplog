@@ -17,11 +17,12 @@ bash tests/reader/run.sh        # skills/shiplog/scripts/shiplog-read.mjs
 bash tests/writer/run.sh        # skills/shiplog/scripts/shiplog-write.mjs
 bash tests/hooks/run.sh         # skills/shiplog/scripts/shiplog-hook.mjs & templates
 bash tests/memory/run.sh        # skills/shiplog-memory/scripts/shiplog-memory.mjs
+bash tests/router/run.sh        # skills/shiplog-waves/scripts/shiplog-route.mjs
 bash tests/trace/run.sh         # skills/shiplog-trace/scripts/shiplog-trace.mjs
 bash tests/review-gate/run.sh   # .github/scripts/review-gate.sh
 ```
 
-All seven suites run offline in CI via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on Ubuntu and macOS. They require `node` (18+), `bash`, and `git` (Git Bash on Windows). Keep LF line endings on `*.md`, `*.sh`, `*.mjs`, `*.yml`, and `*.json`.
+All eight suites run offline in CI via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on Ubuntu, macOS, and Windows. They require `node` (18+), `bash`, and `git` (Git Bash on Windows). Keep LF line endings on `*.md`, `*.sh`, `*.mjs`, `*.yml`, and `*.json`.
 
 ## Versioning
 

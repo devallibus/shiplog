@@ -4,13 +4,14 @@ Use the local reader first so full GitHub issue and PR bodies do not flood the c
 
 ## Reader CLI
 
-Run from the repository root, or add `-R OWNER/REPO` to query another repository. Resolve `scripts/shiplog-read.mjs` relative to the `shiplog` skill directory (works identically on Windows PowerShell, macOS, and Linux; requires Node.js 18+ and authenticated `gh`):
+Run from the repository root, or add `-R OWNER/REPO` to query another repository. Resolve `scripts/shiplog-read.mjs` relative to the `shiplog` skill directory. The reader needs Node.js 18+ on Windows, macOS, or Linux. GitHub queries need an authenticated `gh`.
 
 ```bash
 node scripts/shiplog-read.mjs index [--limit N] [--state open|closed|all] [--label L] [--since ISO|YYYY-MM-DD]
 node scripts/shiplog-read.mjs show N
 node scripts/shiplog-read.mjs source N [URL|ID] [--include-untrusted]
 node scripts/shiplog-read.mjs search "TEXT" [--limit N]
+node scripts/shiplog-read.mjs timeline 42 [--limit N] [--offline] [--json]
 ```
 
 What each subcommand returns:
@@ -18,6 +19,14 @@ What each subcommand returns:
 - **`show N`:** Compact summary of `#N`: metadata, computed task counts, open task titles (hidden if author is untrusted), full trusted envelope, linked references (`Closes`/`Addresses`/`owner/repo#N` + local matching `issue/N-*` branches), and one `kind | date | author | url | summary` line per trusted enveloped comment.
 - **`source N [URL|ID]`:** Verbatim text of one comment (verified to belong to `#N`) or every trusted `kind: source` comment on `#N`. Pass `--include-untrusted` only when explicitly inspecting outsider input.
 - **`search "TEXT"`:** Matching issues, PRs (open and closed, with trust + snippet), local commits (`commit`), and local `docs/**/*.md` files (`doc <path>:<line> <snippet>`). Untrusted GitHub hits omit snippets; always run `show N` before treating a search hit as an authoritative project record.
+
+### Timeline
+
+Use `timeline 42` to trace an issue or PR. It lists creation, enveloped comments, `Reviewed-by:` comments, and submitted PR reviews. It also lists other issues and PRs whose current title or body cites `#42`, dated at their creation. Only trusted GitHub records appear.
+
+Use `timeline "routing"` for a case-insensitive text or path search. Matching issues and PRs show their creation and last update with their current summary. Local commits match the message or changed path. Each commit includes its author date, short SHA, subject, and model trailers. Markdown citations under `docs/` show the path, line, and text. Their date comes from the file's last commit or its modification time for an untracked file.
+
+The reader shows the latest 50 events, oldest first. Set `--limit N` (1–100) to change the count. Use `--json` for the target, mode, offline flag, repository, total before truncation, and event list. Use `--offline` to skip all GitHub calls. An explicit `-R OWNER/REPO` skips local files and commits. Setting `GH_REPO` alone keeps them.
 
 **Trust rule:** Only GitHub `author_association` values `OWNER`, `MEMBER`, and `COLLABORATOR` count as project records. Records without an envelope remain readable via their title and computed checkboxes.
 

@@ -14,6 +14,11 @@
 //   capture N --speaker user|mixed --summary TEXT (--body-file FILE | --stdin)
 //             [--title TEXT --decision TEXT [--status STATUS] [--state-summary TEXT]]
 //             [--source-ref TEXT] [--recorded-by TEXT] [--coverage TEXT] [--corrects URL] [--json]
+//   open    --title TEXT --summary TEXT [--goal TEXT] [--task TEXT ...] [--next-action TEXT] [--label L1,L2]
+//             [--speaker user|mixed (--body-file FILE | --stdin) [--source-ref TEXT] [--recorded-by TEXT] [--coverage TEXT]]
+//             [--decision-title TEXT --decision TEXT [--status STATUS]]
+//             [--dedupe-query TEXT | --no-dedupe] [--json]       (exit 4 = trusted duplicate found)
+//   note    N --kind decision|handoff --summary TEXT (--body-file FILE | --stdin) [--json]
 
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -24,6 +29,9 @@ import path from "node:path";
 const REPO_SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const VALID_SPEAKERS = new Set(["user", "mixed"]);
 const VALID_DECISION_STATUSES = new Set(["accepted", "locked", "proposed", "retired", "superseded"]);
+const VALID_NOTE_KINDS = new Set(["decision", "handoff"]);
+const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const EXIT_DUPLICATE = 4;
 
 function usage() {
   return `usage: node shiplog-write.mjs [-R OWNER/REPO] <command> [options]
@@ -42,11 +50,25 @@ function usage() {
   capture N --speaker user|mixed --summary TEXT (--body-file FILE | --stdin)
          [--title TEXT --decision TEXT [--status STATUS] [--state-summary TEXT]]
          [--source-ref TEXT] [--recorded-by TEXT] [--coverage TEXT] [--corrects URL] [--json]
-         Atomic combo: post \`kind: source\`, capture its html_url, and optionally record a decision.`;
+         Atomic combo: post \`kind: source\`, capture its html_url, and optionally record a decision.
+
+  open --title TEXT --summary TEXT [--goal TEXT] [--task TEXT ...] [--next-action TEXT] [--label L1,L2]
+         [--speaker user|mixed (--body-file FILE | --stdin) [--source-ref TEXT] [--recorded-by TEXT] [--coverage TEXT]]
+         [--decision-title TEXT --decision TEXT [--status STATUS]]
+         [--dedupe-query TEXT | --no-dedupe] [--json]
+         File a new tracking issue with a \`kind: state\` body. Unless --no-dedupe, first look for an open
+         issue by a trusted author (OWNER/MEMBER/COLLABORATOR; PRs ignored) and exit 4 with
+         {matched_existing,repo,issue,html_url,title} instead of filing a duplicate. With --speaker and
+         input, also posts the initial \`kind: source\` comment and links it (and the decision) in the body.
+
+  note N --kind decision|handoff --summary TEXT (--body-file FILE | --stdin) [--json]
+         Post an enveloped decision or handoff comment (any leading envelope in the input is replaced).`;
 }
 
+let dieHint = "";
+
 function die(msg, code = 2) {
-  process.stderr.write(`shiplog-write: ${msg}\n`);
+  process.stderr.write(`shiplog-write: ${msg}${dieHint}\n`);
   process.exit(code);
 }
 
@@ -450,9 +472,10 @@ export function upsertDecisionInStateBody(rawBody, { title, decision, sourceUrl,
 }
 
 function parseFlags(cmd, args) {
+  const sourceValues = ["speaker", "summary", "body-file", "source-ref", "recorded-by", "coverage"];
   const specs = {
     source: {
-      value: new Set(["R", "speaker", "summary", "body-file", "source-ref", "recorded-by", "coverage", "corrects"]),
+      value: new Set(["R", ...sourceValues, "corrects"]),
       bool: new Set(["stdin", "json"]),
     },
     decide: {
@@ -464,24 +487,32 @@ function parseFlags(cmd, args) {
       bool: new Set(["stdin", "json"]),
     },
     capture: {
+      value: new Set(["R", ...sourceValues, "corrects", "title", "decision", "status", "state-summary"]),
+      bool: new Set(["stdin", "json"]),
+    },
+    open: {
       value: new Set([
         "R",
-        "speaker",
-        "summary",
-        "body-file",
-        "source-ref",
-        "recorded-by",
-        "coverage",
-        "corrects",
+        ...sourceValues,
         "title",
+        "goal",
+        "next-action",
+        "decision-title",
         "decision",
         "status",
-        "state-summary",
+        "dedupe-query",
       ]),
+      multi: new Set(["task", "label"]),
+      bool: new Set(["stdin", "json", "no-dedupe"]),
+      positional: 0,
+    },
+    note: {
+      value: new Set(["R", "kind", "summary", "body-file"]),
       bool: new Set(["stdin", "json"]),
     },
   };
   const spec = specs[cmd];
+  const multi = spec.multi || new Set();
   const flags = {};
   const positional = [];
 
@@ -496,11 +527,16 @@ function parseFlags(cmd, args) {
       const key = a.slice(2);
       if (spec.bool.has(key)) {
         flags[key] = true;
-      } else if (spec.value.has(key)) {
+      } else if (spec.value.has(key) || multi.has(key)) {
         if (i + 1 >= args.length || args[i + 1].startsWith("--")) {
           die(`missing value for --${key}`);
         }
-        flags[key] = args[++i];
+        const val = args[++i];
+        if (multi.has(key)) {
+          (flags[key] = flags[key] || []).push(val);
+        } else {
+          flags[key] = val;
+        }
       } else {
         die(`unknown flag '--${key}' for '${cmd}'`);
       }
@@ -508,20 +544,21 @@ function parseFlags(cmd, args) {
       positional.push(a);
     }
   }
-  if (positional.length !== 1) {
-    die(`${cmd} expects exactly one issue number (got ${positional.length})`);
+  const wanted = spec.positional ?? 1;
+  if (positional.length !== wanted) {
+    die(wanted === 0 ? `${cmd} takes no positional arguments (got ${positional.length})` : `${cmd} expects exactly one issue number (got ${positional.length})`);
   }
-  return { issueNum: needNumber(positional[0]), flags };
+  return { issueNum: wanted ? needNumber(positional[0]) : null, flags };
 }
 
-function postSourceComment(slug, issueNum, flags) {
+function postSourceComment(slug, issueNum, flags, preReadText = null) {
   const speaker = String(flags.speaker || "").trim().toLowerCase();
   if (!VALID_SPEAKERS.has(speaker)) {
     die("--speaker must be 'user' or 'mixed'");
   }
   const summary = oneLine(flags.summary || "");
   if (!summary) die("missing --summary");
-  const verbatimText = readInputBody(flags);
+  const verbatimText = preReadText ?? readInputBody(flags);
   const commentBody = buildSourceBody({
     speaker,
     summary,
@@ -656,6 +693,218 @@ function cmdCapture(globalRepo, args) {
   }
 }
 
+function buildEnvelope(kind, summary) {
+  return `<!-- shiplog:\nkind: ${kind}\nsummary: ${safeEnvValue(summary)}\n-->`;
+}
+
+// Remove every leading shiplog envelope (any kind) so callers can re-wrap the text cleanly.
+export function stripLeadingEnvelopes(raw) {
+  let text = String(raw ?? "").replace(/\r\n?/g, "\n");
+  for (;;) {
+    const m = text.match(/^\s*<!--[ \t]*shiplog:[\s\S]*?-->[ \t]*(?:\n|$)/i);
+    if (!m) break;
+    text = text.slice(m[0].length);
+  }
+  return text.replace(/^\n+/, "").replace(/\s+$/, "");
+}
+
+export function buildNoteBody({ kind, summary, text }) {
+  return `${buildEnvelope(kind, summary)}\n\n${stripLeadingEnvelopes(text)}\n`;
+}
+
+export function buildOpenBody({ summary, goal, tasks = [], nextAction = "", sourceUrl = "", decision = null }) {
+  const lines = [buildEnvelope("state", summary), "", "## Goal", oneLine(goal || summary), ""];
+  if (tasks.length > 0) {
+    lines.push("## Tasks");
+    tasks.forEach((t, i) => {
+      const clean = oneLine(t).replace(/^[-*+]\s*\[[ xX]\]\s*/, "");
+      lines.push(`- [ ] ${/^T[0-9]+\b/.test(clean) ? clean : `T${i + 1}: ${clean}`}`);
+    });
+    lines.push("");
+  }
+  if (nextAction) lines.push("## Next action", oneLine(nextAction), "");
+  if (sourceUrl) lines.push("## Source", `- [source](${sourceUrl})`, "");
+  let body = `${lines.join("\n").replace(/\n+$/, "")}\n`;
+  if (decision && sourceUrl) {
+    body = upsertDecisionInStateBody(body, {
+      title: decision.title,
+      decision: decision.decision,
+      sourceUrl,
+      status: decision.status,
+    }).body;
+  }
+  return body;
+}
+
+function normalizeTitle(s) {
+  return String(s ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+// Trusted-only duplicate matching: only open issues (not PRs) from OWNER/MEMBER/COLLABORATOR count.
+export function findTrustedDuplicate(items, { title, query }) {
+  const wantTitle = normalizeTitle(title);
+  const wantQuery = normalizeTitle(query || "");
+  const queryTokens = wantQuery ? wantQuery.split(" ") : [];
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || it.pull_request || (it.state && it.state !== "open")) continue;
+    if (!TRUSTED_ASSOCIATIONS.has(String(it.author_association || "").toUpperCase())) continue;
+    const have = normalizeTitle(it.title);
+    if (!have) continue;
+    if (wantQuery) {
+      const haveTokens = new Set(have.split(" "));
+      if (have.includes(wantQuery) || queryTokens.every((t) => haveTokens.has(t))) return it;
+    } else if (have === wantTitle) {
+      return it;
+    } else {
+      const [short, long] = have.length <= wantTitle.length ? [have, wantTitle] : [wantTitle, have];
+      if (short.split(" ").length >= 3 && ` ${long} `.includes(` ${short} `)) return it;
+    }
+  }
+  return null;
+}
+
+function listOpenIssues(slug) {
+  const all = [];
+  for (let page = 1; page <= 3; page++) {
+    const batch = ghApiJson("GET", `repos/${slug}/issues?state=open&per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) break;
+    all.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+function cmdOpen(globalRepo, args) {
+  const { flags } = parseFlags("open", args);
+  const title = oneLine(flags.title || "");
+  const summary = oneLine(flags.summary || "");
+  if (!title) die("missing --title");
+  if (title.length > 256) die("--title is longer than 256 characters");
+  if (!summary) die("missing --summary");
+  if (flags["no-dedupe"] && flags["dedupe-query"] !== undefined) {
+    die("pass either --dedupe-query TEXT or --no-dedupe, not both");
+  }
+  if (flags["dedupe-query"] !== undefined && !normalizeTitle(flags["dedupe-query"])) {
+    die("--dedupe-query has no searchable words");
+  }
+  const labels = [
+    ...new Set(
+      (flags.label || [])
+        .flatMap((l) => String(l).split(","))
+        .map((l) => oneLine(l))
+        .filter(Boolean)
+    ),
+  ];
+  if (labels.length > 20) die("too many --label values (max 20)");
+
+  const hasSource = Boolean(flags.speaker) || Boolean(flags["body-file"]) || Boolean(flags.stdin);
+  if (!hasSource) {
+    for (const k of ["source-ref", "recorded-by", "coverage"]) {
+      if (flags[k] !== undefined) die(`--${k} requires --speaker and --body-file/--stdin`);
+    }
+  }
+  const hasDecTitle = flags["decision-title"] !== undefined;
+  const hasDecision = flags.decision !== undefined;
+  if (hasDecTitle !== hasDecision) die("open requires both --decision-title and --decision when recording a decision");
+  if (flags.status !== undefined && !hasDecision) die("--status requires --decision-title and --decision");
+  let decision = null;
+  if (hasDecision) {
+    if (!hasSource) die("--decision-title/--decision need --speaker and --body-file/--stdin to link their source");
+    const v = validateDecisionInputs({ title: flags["decision-title"], decision: flags.decision, status: flags.status });
+    decision = { title: v.cleanTitle, decision: v.cleanDecision, status: v.cleanStatus };
+  }
+  let verbatimText = null;
+  if (hasSource) {
+    if (!VALID_SPEAKERS.has(String(flags.speaker || "").trim().toLowerCase())) {
+      die("--speaker must be 'user' or 'mixed' when posting an initial source");
+    }
+    verbatimText = readInputBody(flags);
+  }
+
+  const slug = ensureGh(flags.R || globalRepo);
+
+  if (!flags["no-dedupe"]) {
+    const dup = findTrustedDuplicate(listOpenIssues(slug), { title, query: flags["dedupe-query"] });
+    if (dup) {
+      const hit = {
+        matched_existing: true,
+        repo: slug,
+        issue: Number(dup.number),
+        html_url: String(dup.html_url || ""),
+        title: oneLine(dup.title),
+      };
+      if (flags.json) console.log(JSON.stringify(hit));
+      else console.log(`matched existing open issue #${hit.issue}: ${hit.title}\n${hit.html_url}`);
+      process.exitCode = EXIT_DUPLICATE;
+      return;
+    }
+  }
+
+  const bodyOpts = {
+    summary,
+    goal: flags.goal,
+    tasks: flags.task || [],
+    nextAction: flags["next-action"] || "",
+  };
+  const payload = { title, body: buildOpenBody(bodyOpts) };
+  if (labels.length > 0) payload.labels = labels;
+  const created = ghApiJson("POST", `repos/${slug}/issues`, payload);
+  const htmlUrl = String(created.html_url || "").trim();
+  const issueNum = Number(created.number || (htmlUrl.match(/\/issues\/([0-9]+)$/) || [])[1]);
+  if (!htmlUrl || !issueNum) die("GitHub API did not return number/html_url for created issue", 1);
+
+  let commentId = null;
+  let sourceUrl = null;
+  if (hasSource) {
+    dieHint = ` (issue ${htmlUrl} was already created; link its source manually)`;
+    ({ commentId, htmlUrl: sourceUrl } = postSourceComment(slug, String(issueNum), flags, verbatimText));
+    ghApiJson("PATCH", `repos/${slug}/issues/${issueNum}`, {
+      body: buildOpenBody({ ...bodyOpts, sourceUrl, decision }),
+    });
+    dieHint = "";
+  }
+
+  if (flags.json) {
+    console.log(
+      JSON.stringify({
+        repo: slug,
+        issue: issueNum,
+        html_url: htmlUrl,
+        source_url: sourceUrl,
+        commentId,
+        decision_recorded: Boolean(decision),
+      })
+    );
+  } else {
+    console.log(htmlUrl);
+    if (sourceUrl) console.log(`source: ${sourceUrl}`);
+  }
+}
+
+function cmdNote(globalRepo, args) {
+  const { issueNum, flags } = parseFlags("note", args);
+  const kind = String(flags.kind || "").trim().toLowerCase();
+  if (!VALID_NOTE_KINDS.has(kind)) die("--kind must be 'decision' or 'handoff'");
+  const summary = oneLine(flags.summary || "");
+  if (!summary) die("missing --summary");
+  const text = readInputBody(flags);
+  if (!stripLeadingEnvelopes(text)) die("input body is empty after removing its envelope");
+  const slug = ensureGh(flags.R || globalRepo);
+  const res = ghApiJson("POST", `repos/${slug}/issues/${issueNum}/comments`, {
+    body: buildNoteBody({ kind, summary, text }),
+  });
+  const htmlUrl = String(res.html_url || "").trim();
+  if (!htmlUrl) die("GitHub API did not return html_url for posted comment", 1);
+  if (flags.json) {
+    console.log(JSON.stringify({ repo: slug, issue: Number(issueNum), kind, commentId: res.id ?? null, html_url: htmlUrl }));
+  } else {
+    console.log(htmlUrl);
+  }
+}
+
 // CLI entrypoint
 const isMain =
   process.argv[1] &&
@@ -686,6 +935,12 @@ if (isMain) {
       break;
     case "capture":
       cmdCapture(globalRepo, argv);
+      break;
+    case "open":
+      cmdOpen(globalRepo, argv);
+      break;
+    case "note":
+      cmdNote(globalRepo, argv);
       break;
     default:
       process.stderr.write(usage() + "\n");

@@ -112,6 +112,14 @@ check "Antigravity SessionStart emits injectSteps with fences and open issue #77
   console.log(ok ? "yes" : "no");
 ' "$agy_start")"
 
+check "SessionStart highlights the active issue #77 from the open index" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const msg = d.injectSteps[0].systemMessage.systemMessage;
+  const ok = msg.includes("### Active issue #77 (current branch)") && msg.includes("Demo open issue") && msg.includes("Active tracked work")
+    && msg.indexOf("### Active issue #77") < msg.indexOf("### Open Issues & PRs");
+  console.log(ok ? "yes" : "no");
+' "$agy_start")"
+
 # 4. Claude Code SessionStart emits hookSpecificOutput.additionalContext
 claude_start=$(printf '{"hook_event_name":"SessionStart","session_id":"s1","cwd":"%s"}' "$repo_native" | SHIPLOG_GH_STUB="$stub_path" GH_TOKEN=stub GH_REPO=o/r node "$hook_path" session-start --offline)
 check "Claude Code SessionStart emits hookSpecificOutput.additionalContext offline" "yes" "$(node -e '
@@ -180,6 +188,118 @@ check "Stop detects new untracked design doc inside untracked directory (-uall)"
   const d = JSON.parse(process.argv[1]);
   console.log(d.decision === "continue" && String(d.reason || "").includes("docs/design/sub/001-sub.md") ? "yes" : "no");
 ' "$agy_stop_subdir")"
+
+check "Stop --block reason carries docs/memory drift only, never the capture reminder" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.decision === "continue" && !String(d.reason || "").includes("capture check") ? "yes" : "no");
+' "$agy_stop_subdir")"
+
+claude_stop_both=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo_native" | node "$hook_path" stop)
+check "Claude Code Stop (default) shows drift plus capture reminder without blocking" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const m = String(d.systemMessage || "");
+  console.log(!d.decision && m.includes("001-sub.md") && m.includes("capture check: issue #77") ? "yes" : "no");
+' "$claude_stop_both")"
+
+# 8b. Codex host: explicit flag and auto-detection reuse the Claude Code output contract
+codex_start=$(printf '{"hook_event_name":"SessionStart","session_id":"s1","cwd":"%s"}' "$repo_native" | node "$hook_path" session-start --host codex --offline)
+check "--host codex SessionStart emits hookSpecificOutput.additionalContext" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const ctx = d.hookSpecificOutput && d.hookSpecificOutput.additionalContext || "";
+  console.log(d.hookSpecificOutput.hookEventName === "SessionStart" && ctx.includes("issue/77-demo") ? "yes" : "no");
+' "$codex_start")"
+codex_env=$(printf '{"cwd":"%s"}' "$repo_native" | CODEX_THREAD_ID=thread-1 node "$hook_path" session-start --offline)
+check "auto-detects Codex from CODEX_THREAD_ID" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.hookSpecificOutput && d.hookSpecificOutput.hookEventName === "SessionStart" ? "yes" : "no");
+' "$codex_env")"
+codex_home=$(printf '{"cwd":"%s"}' "$repo_native" | env -u CODEX_THREAD_ID CODEX_HOME=/tmp/codex-home node "$hook_path" session-start --offline)
+check "auto-detects Codex from CODEX_HOME when the payload names no host" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.hookSpecificOutput && d.hookSpecificOutput.hookEventName === "SessionStart" ? "yes" : "no");
+' "$codex_home")"
+codex_payload=$(printf '{"turn_id":"t1","cwd":"%s"}' "$repo_native" | env -u CODEX_THREAD_ID -u CODEX_HOME node "$hook_path" session-start --offline)
+check "auto-detects Codex from payload turn_id" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.hookSpecificOutput && d.hookSpecificOutput.hookEventName === "SessionStart" ? "yes" : "no");
+' "$codex_payload")"
+plain_start=$(printf '{"cwd":"%s"}' "$repo_native" | env -u CODEX_THREAD_ID -u CODEX_HOME node "$hook_path" session-start --offline)
+plain_ok=no
+case "$plain_start" in '[shiplog SessionStart'*) plain_ok=yes ;; esac
+check "no host signals still falls back to plain text" "yes" "$plain_ok"
+
+# 8c. Second repo on issue/88-active: route hint, non-matching issue, dirty/ahead capture reminders
+repo2="$work/repo2"
+bare="$work/remote.git"
+mkdir -p "$repo2/skills/shiplog-waves/scripts"
+printf '// route stub\n' >"$repo2/skills/shiplog-waves/scripts/shiplog-route.mjs"
+printf 'base\n' >"$repo2/README.md"
+git init --bare -b issue/88-active "$bare" >/dev/null 2>&1
+(
+  cd "$repo2"
+  git init -b issue/88-active >/dev/null 2>&1
+  git config user.email test@example.com
+  git config user.name Tester
+  git add -A
+  git commit -m "init" >/dev/null 2>&1
+  git remote add origin "$(native_path "$bare")"
+  git push -u origin issue/88-active >/dev/null 2>&1
+)
+repo2_native=$(native_path "$repo2")
+
+route_start=$(printf '{"hook_event_name":"SessionStart","session_id":"s2","cwd":"%s"}' "$repo2_native" | SHIPLOG_GH_STUB="$stub_path" GH_TOKEN=stub GH_REPO=o/r node "$hook_path" session-start)
+check "SessionStart emits a one-line shiplog-route.mjs hint when installed" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const ctx = d.hookSpecificOutput.additionalContext;
+  const hints = ctx.split("\n").filter((l) => l.includes("shiplog-route.mjs"));
+  console.log(hints.length === 1 && hints[0].startsWith("Routing:") ? "yes" : "no");
+' "$route_start")"
+check "SessionStart skips the Active issue section when #88 is not in the open index" "no" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.hookSpecificOutput.additionalContext.includes("### Active issue") ? "yes" : "no");
+' "$route_start")"
+
+claude_stop_clean2=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "Stop stays silent on a clean, pushed issue branch" '{}' "$claude_stop_clean2"
+
+printf 'scratch\n' >"$repo2/scratch.txt"
+claude_stop_dirty=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "Claude Stop --block only reminds (never blocks) on a dirty issue branch" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const m = String(d.systemMessage || "");
+  console.log(!d.decision && !d.reason && m.includes("capture check: issue #88") && m.includes("1 uncommitted file") ? "yes" : "no");
+' "$claude_stop_dirty")"
+codex_stop_dirty=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --host codex --block)
+check "Codex Stop --block only reminds on a dirty issue branch" "$claude_stop_dirty" "$codex_stop_dirty"
+agy_stop_dirty=$(printf '{"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","continuationActive":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "Antigravity Stop --block allows with a systemMessage reminder on a dirty issue branch" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(d.decision === "allow" && String(d.systemMessage || "").includes("uncommitted") ? "yes" : "no");
+' "$agy_stop_dirty")"
+claude_compact_dirty=$(printf '{"hook_event_name":"PreCompact","session_id":"s2","cwd":"%s"}' "$repo2_native" | node "$hook_path" pre-compact)
+check "PreCompact adds the capture-freshness reminder on a dirty issue branch" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  const m = String(d.systemMessage || "");
+  console.log(m.includes("capture check: issue #88") && m.includes("note 88 --kind decision|handoff") ? "yes" : "no");
+' "$claude_compact_dirty")"
+
+(cd "$repo2" && git add -A && git commit -m "work" >/dev/null 2>&1)
+claude_stop_ahead=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop)
+check "Stop reminds when commits are ahead of upstream on a clean tree" "yes" "$(node -e '
+  const d = JSON.parse(process.argv[1]);
+  console.log(String(d.systemMessage || "").includes("1 commit ahead of upstream") ? "yes" : "no");
+' "$claude_stop_ahead")"
+claude_stop_loop2=$(printf '{"hook_event_name":"Stop","stop_hook_active":true,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "Reminder never fires inside a continuation loop" '{}' "$claude_stop_loop2"
+
+(cd "$repo2" && git push >/dev/null 2>&1)
+agy_stop_synced=$(printf '{"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","continuationActive":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "Stop returns to a plain allow once pushed and clean" '{"decision":"allow"}' "$agy_stop_synced"
+
+(cd "$repo2" && git checkout -b feature/no-issue >/dev/null 2>&1)
+printf 'more\n' >"$repo2/scratch2.txt"
+claude_stop_nonissue=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"cwd":"%s"}' "$repo2_native" | node "$hook_path" stop --block)
+check "No reminder on a dirty branch that is not issue/<N>-*" '{}' "$claude_stop_nonissue"
 
 # 9. Invalid flags rejected
 if node "$hook_path" session-start --bogus >/dev/null 2>&1; then

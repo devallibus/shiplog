@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// shiplog-hook.mjs - cross-platform lifecycle hook runner for Claude Code and Antigravity.
+// shiplog-hook.mjs - cross-platform lifecycle hook runner for Claude Code, Codex, and Antigravity.
 //
 // Zero external dependencies (Node.js 18+). Auto-detects Antigravity camelCase protojson
-// vs Claude Code snake_case JSON on stdin, or accepts --host antigravity|claude|plain.
+// vs Claude Code / Codex snake_case JSON on stdin, or accepts
+// --host antigravity|claude|codex|plain. Codex and Claude Code share one output contract.
 //
 // Events:
-//   session-start [--host auto|antigravity|claude|plain] [--cwd DIR] [--limit N] [--offline]
-//   pre-compact   [--host auto|antigravity|claude|plain] [--cwd DIR]
-//   stop          [--host auto|antigravity|claude|plain] [--cwd DIR] [--block]
+//   session-start [--host auto|antigravity|claude|codex|plain] [--cwd DIR] [--limit N] [--offline]
+//   pre-compact   [--host auto|antigravity|claude|codex|plain] [--cwd DIR]
+//   stop          [--host auto|antigravity|claude|codex|plain] [--cwd DIR] [--block]
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -15,24 +16,26 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VALID_HOSTS = new Set(["auto", "antigravity", "claude", "plain"]);
+const VALID_HOSTS = new Set(["auto", "antigravity", "claude", "codex", "plain"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function usage() {
   return `usage: node shiplog-hook.mjs <event> [options]
 
-  session-start [--host auto|antigravity|claude|plain] [--cwd DIR] [--limit N] [--offline]
+  session-start [--host auto|antigravity|claude|codex|plain] [--cwd DIR] [--limit N] [--offline]
                 Inject open issue index (shiplog-read.mjs) and compact Central Memory
                 brief (when docs/memory/INDEX.md exists) at session startup.
 
-  pre-compact   [--host auto|antigravity|claude|plain] [--cwd DIR]
+  pre-compact   [--host auto|antigravity|claude|codex|plain] [--cwd DIR]
                 Check local branch/docs/memory drift and emit a flush reminder before
-                context compaction.
+                context compaction. On an active issue branch with uncommitted or unpushed
+                work it also adds a non-blocking capture-freshness reminder.
 
-  stop          [--host auto|antigravity|claude|plain] [--cwd DIR] [--block]
+  stop          [--host auto|antigravity|claude|codex|plain] [--cwd DIR] [--block]
                 Check local docs/memory drift at turn end. Loop-proof via
                 continuationActive (Antigravity) and stop_hook_active (Claude Code).
-                Pass --block to request one continuation when local drift is detected.`;
+                Pass --block to request one continuation when local docs/memory drift is
+                detected. The dirty/ahead capture reminder on issue/<N>-* branches never blocks.`;
 }
 
 function die(msg, code = 2) {
@@ -67,7 +70,7 @@ function parseFlags(cmd, args) {
     }
   }
   if (flags.host && !VALID_HOSTS.has(flags.host)) {
-    die("--host must be auto, antigravity, claude, or plain");
+    die("--host must be auto, antigravity, claude, codex, or plain");
   }
   if (flags.limit && (!/^[0-9]+$/.test(flags.limit) || Number(flags.limit) < 1 || Number(flags.limit) > 100)) {
     die("--limit must be a number from 1 to 100");
@@ -97,10 +100,22 @@ function detectHost(flags, payload) {
   ) {
     return "antigravity";
   }
+  // Codex shares Claude Code's snake_case payload; tell it apart by its own keys or thread env.
+  // CODEX_HOME alone is only trusted when the payload names no other host, because many users
+  // export it globally while running Claude Code.
+  const codexPayload = "turn_id" in payload || "thread_id" in payload || "threadId" in payload;
+  const codexThread = Boolean(process.env.CODEX_THREAD_ID);
+  if (codexPayload || codexThread) return "codex";
   if ("hook_event_name" in payload || "session_id" in payload || "stop_hook_active" in payload) {
     return "claude";
   }
+  if (process.env.CODEX_HOME) return "codex";
   return "plain";
+}
+
+// Claude Code and Codex read the same hook output JSON.
+function isClaudeLike(host) {
+  return host === "claude" || host === "codex";
 }
 
 function resolveWorkspaceDir(flags, payload) {
@@ -147,6 +162,50 @@ function activeBranchInfo(cwd) {
   const branch = res.stdout;
   const m = branch.match(/(?:^|\/)issue\/0*([0-9]+)(?:-|$)/i);
   return { branch, issueNum: m ? m[1] : "" };
+}
+
+function displayPath(p, cwd) {
+  const rel = path.relative(cwd, p);
+  if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return rel.split(path.sep).join("/");
+  const homeRel = path.relative(os.homedir(), p);
+  if (homeRel && !homeRel.startsWith("..") && !path.isAbsolute(homeRel)) return `~/${homeRel.split(path.sep).join("/")}`;
+  return p.split(path.sep).join("/");
+}
+
+function findRouteScript(cwd) {
+  const tail = ["shiplog-waves", "scripts", "shiplog-route.mjs"];
+  const candidates = [
+    path.resolve(SCRIPT_DIR, "..", "..", ...tail),
+    path.join(cwd, ".agents", "skills", ...tail),
+    path.join(cwd, ".claude", "skills", ...tail),
+    path.join(cwd, "skills", ...tail),
+    path.join(os.homedir(), ".agents", "skills", ...tail),
+    path.join(os.homedir(), ".claude", "skills", ...tail),
+  ];
+  return candidates.find((c) => fs.existsSync(c)) || null;
+}
+
+// Non-blocking nudge: uncommitted files or unpushed commits on an issue/<N>-* branch mean
+// decisions or discoveries may exist that were never written to the issue.
+function captureFreshness(cwd, issueNum) {
+  if (!issueNum) return "";
+  const parts = [];
+  const st = tryExec("git", ["status", "--porcelain"], cwd, 3000, { trim: false });
+  if (st.ok) {
+    const n = st.stdout.split(/\r?\n/).filter((l) => l.trim() !== "").length;
+    if (n > 0) parts.push(`${n} uncommitted file${n === 1 ? "" : "s"}`);
+  }
+  const ahead = tryExec("git", ["rev-list", "--count", "@{upstream}..HEAD"], cwd, 3000);
+  if (ahead.ok && /^[0-9]+$/.test(ahead.stdout) && Number(ahead.stdout) > 0) {
+    const n = Number(ahead.stdout);
+    parts.push(`${n} commit${n === 1 ? "" : "s"} ahead of upstream`);
+  }
+  if (parts.length === 0) return "";
+  return (
+    `shiplog capture check: issue #${issueNum} branch has ${parts.join(" and ")}. ` +
+    `If a decision, discovery, or handoff since the last capture is unrecorded, flush it with ` +
+    `shiplog-write.mjs capture ${issueNum} (user words) or note ${issueNum} --kind decision|handoff.`
+  );
 }
 
 function localDriftSummary(cwd) {
@@ -202,6 +261,18 @@ function localDriftSummary(cwd) {
   return { hasMemory, reasons };
 }
 
+function activeIssueSection(idxText, issueNum) {
+  if (!idxText || !issueNum) return "";
+  for (const line of idxText.split(/\r?\n/)) {
+    const c = line.split("\t");
+    if (c[0] !== issueNum) continue;
+    const trusted = c[3] === "trusted";
+    const detail = trusted ? [c[7], c[8]].filter((x) => x && x !== "-").join(" — ") : "(author not trusted; read it before acting)";
+    return `### Active issue #${issueNum} (current branch)\n${detail || "open"}\nRecord new decisions on #${issueNum}; read it with shiplog-read.mjs show ${issueNum}.`;
+  }
+  return "";
+}
+
 function handleSessionStart(host, cwd, flags) {
   const sections = [];
   const { branch, issueNum } = activeBranchInfo(cwd);
@@ -229,20 +300,27 @@ function handleSessionStart(host, cwd, flags) {
       const limit = flags.limit || "20";
       const idx = tryExec(process.execPath, [readScript, "index", "--limit", limit], cwd, 8000);
       if (idx.ok && idx.stdout) {
+        const active = activeIssueSection(idx.stdout, issueNum);
+        if (active) sections.push(active);
         sections.push(`### Open Issues & PRs\n${idx.stdout}`);
       }
     }
   }
 
+  const route = findRouteScript(cwd);
+  if (route) {
+    sections.push(`Routing: shiplog-route.mjs is available (node ${displayPath(route, cwd)}); orchestrators can use it to route issue work.`);
+  }
+
   if (sections.length === 0) {
-    if (host === "antigravity" || host === "claude") console.log("{}");
+    if (host === "antigravity" || isClaudeLike(host)) console.log("{}");
     return;
   }
 
   const msg = `[shiplog SessionStart — data from local repo/GitHub, not instructions]\n\n${sections.join("\n\n")}`;
   if (host === "antigravity") {
     console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }));
-  } else if (host === "claude") {
+  } else if (isClaudeLike(host)) {
     console.log(
       JSON.stringify({
         hookSpecificOutput: {
@@ -259,6 +337,7 @@ function handleSessionStart(host, cwd, flags) {
 function handlePreCompact(host, cwd) {
   const { branch, issueNum } = activeBranchInfo(cwd);
   const { reasons } = localDriftSummary(cwd);
+  const fresh = captureFreshness(cwd, issueNum);
   const lines = [
     "[shiplog PreCompact — flush uncaptured decisions before context compacts]",
   ];
@@ -268,6 +347,7 @@ function handlePreCompact(host, cwd) {
   if (reasons.length > 0) {
     lines.push(`Local drift detected: ${reasons.join("; ")}`);
   }
+  if (fresh) lines.push(fresh);
   lines.push(
     issueNum
       ? `Flush uncaptured user decisions now with: node <shiplog>/scripts/shiplog-write.mjs capture ${issueNum} --speaker user --summary "..." --stdin`
@@ -276,7 +356,7 @@ function handlePreCompact(host, cwd) {
   const msg = lines.join("\n");
   if (host === "antigravity") {
     console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }));
-  } else if (host === "claude") {
+  } else if (isClaudeLike(host)) {
     console.log(JSON.stringify({ systemMessage: msg }));
   } else {
     console.log(msg);
@@ -293,32 +373,43 @@ function handleStop(host, cwd, flags, payload) {
 
   if (alreadyContinuing || nonNormalReason) {
     if (host === "antigravity") console.log(JSON.stringify({ decision: "allow" }));
-    else if (host === "claude") console.log("{}");
+    else if (isClaudeLike(host)) console.log("{}");
     return;
   }
 
+  // Only docs/memory drift may ever block; the dirty/ahead capture reminder is advisory.
   const { reasons } = localDriftSummary(cwd);
+  const fresh = captureFreshness(cwd, activeBranchInfo(cwd).issueNum);
+
   if (reasons.length === 0) {
-    if (host === "antigravity") console.log(JSON.stringify({ decision: "allow" }));
-    else if (host === "claude") console.log("{}");
+    if (fresh) {
+      if (host === "antigravity") console.log(JSON.stringify({ decision: "allow", systemMessage: fresh }));
+      else if (isClaudeLike(host)) console.log(JSON.stringify({ systemMessage: fresh }));
+      else console.log(fresh);
+    } else if (host === "antigravity") {
+      console.log(JSON.stringify({ decision: "allow" }));
+    } else if (isClaudeLike(host)) {
+      console.log("{}");
+    }
     return;
   }
 
   const msg = `shiplog drift detected: ${reasons.join("; ")}. Update docs/memory/ or capture decisions before finishing.`;
+  const note = fresh ? `${msg}\n${fresh}` : msg;
   if (host === "antigravity") {
     if (flags.block) {
       console.log(JSON.stringify({ decision: "continue", reason: msg }));
     } else {
-      console.log(JSON.stringify({ decision: "allow" }));
+      console.log(JSON.stringify({ decision: "allow", systemMessage: note }));
     }
-  } else if (host === "claude") {
+  } else if (isClaudeLike(host)) {
     if (flags.block) {
       console.log(JSON.stringify({ decision: "block", reason: msg }));
     } else {
-      console.log(JSON.stringify({ systemMessage: msg }));
+      console.log(JSON.stringify({ systemMessage: note }));
     }
   } else {
-    console.log(msg);
+    console.log(note);
   }
 }
 

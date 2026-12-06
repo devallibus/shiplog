@@ -15,7 +15,7 @@ Opt-in companion skill to **shiplog** for structured PR reviews, commit-author a
 4. A review is **current** only when its reviewed commit equals the PR head SHA (full SHA or unique 7+ char prefix; native reviews use `commit_id`). Any older push makes prior reviews stale.
 5. Report exact evidence: reviewer, disposition, reviewed commit, and freshness. Never invent an approval. Bot findings and "no findings" notes are not approvals.
 
-In `cross-model` mode, the `shiplog/review-gate` commit status evaluates the same rule automatically.
+In `cross-model` mode, the `shiplog/review-gate` commit status evaluates the same rule automatically. When **shiplog-waves** is installed, run `shiplog-route.mjs pick review --exclude-authors <authors>` to pick a qualifying cross-vendor reviewer automatically.
 
 ## Post a review
 

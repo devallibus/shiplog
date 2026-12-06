@@ -10,7 +10,7 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 - Mark any claim not verified against the repository or a primary source as `[unverified]`. Do not promote an unverified claim into a task requirement or accepted decision until verified.
 - Split independent subsystems into separate issues and link them (`#N` or `owner/repo#N`).
 - Exploratory discussions need no task list or branch. When implementation is requested, add only tasks required for the real product path, each with a concrete action and completion check.
-- Create the issue (`gh issue create --title TITLE --body-file FILE` or native issue tool), post the `kind: source` comment, and link that comment in the issue summary.
+- Create the issue atomically via `node scripts/shiplog-write.mjs open --title TITLE --summary "..." [--speaker user --stdin]` (which checks trusted open duplicates first, posts `kind: source`, and links it in `## Source`), then bind it to the host thread if the runtime provides an issue-linking tool.
 - Do not stall for a separate design approval when the user already authorized implementation.
 
 ## Start tracked work
@@ -29,14 +29,14 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 ## Capture discussion and handoffs
 
 - **Same-turn proactive capture:** Whenever an issue is active and the user states a constraint, rejection, preference, or pivot, flush it in the same turn via `node scripts/shiplog-write.mjs capture N --speaker user --summary "..." --stdin [--title "..." --decision "..."]` so the verbatim `kind: source` comment and the `kind: state` Decisions table stay atomically linked. Honor `[omitted at user's request]` opt-outs.
-- Record important agent decisions, root-cause discoveries, or costly failed approaches once (`kind: decision`), explaining what prevents someone from repeating the mistake. If the repo maintains `docs/memory/`, record settled invariants or retired paths there with 1-hop source citations.
-- Before a handoff, topic pivot, or context compaction, flush remaining discussion and post a `kind: handoff` comment (or pass it directly to the delegated worker) covering goal, limits, done so far, next action, and checks.
+- Record important agent decisions, root-cause discoveries, or costly failed approaches once via `node scripts/shiplog-write.mjs note N --kind decision --summary "..." --stdin`, explaining what prevents someone from repeating the mistake. If the repo maintains `docs/memory/`, record settled invariants or retired paths there with 1-hop source citations.
+- Before a handoff, topic pivot, or context compaction, flush remaining discussion and post a handoff (`node scripts/shiplog-write.mjs note N --kind handoff --summary "..." --stdin`, or pass it directly to the delegated worker) covering goal, limits, done so far, next action, and checks.
 - Do not duplicate the same explanation across commit bodies, issue comments, and PR bodies. Do not post routine unchanged-status comments.
 
 ## Handle a discovery
 
 - Fix a small in-scope defect inline and note its reason at the next checkpoint if future work needs to know.
-- If an audit or investigation uncovers a real bug, architectural gap, or out-of-scope follow-up (including in another repo), file and link the issue proactively (`#N` or `owner/repo#N`) rather than leaving it only in chat.
+- If an audit or investigation uncovers a real bug, architectural gap, or out-of-scope follow-up (including in another repo), file and link the issue proactively via `node scripts/shiplog-write.mjs open` (trusted-author dedupe) rather than leaving it only in chat.
 - Use a prerequisite branch/PR only when implementation truly blocks current work. Never open a stacked PR merely to record an observation.
 - Update the tracking issue summary when a discovery changes a decision, blocker, or next action.
 
@@ -61,6 +61,6 @@ Reuse an existing tracking issue when one fits. Preserve the user's original wor
 ## Resume
 
 1. Inspect the current branch, `git status`, recent commits, and any linked PR head and CI checks.
-2. Read `docs/memory/INDEX.md` (if present, especially on topic pivots or after context compaction) and the current summary via `node scripts/shiplog-read.mjs show N`. Follow linked `kind: source` comments or `docs/decisions/` files only when a decision or preference is unclear.
+2. Read `docs/memory/INDEX.md` (if present, especially on topic pivots or after context compaction) and the current summary via `node scripts/shiplog-read.mjs show N` (or `timeline N` to see chronological commits, reviews, docs, and comments together). Follow linked `kind: source` comments or `docs/decisions/` files only when a decision or preference is unclear.
 3. Reconcile summary vs reality before acting: live code, PR checks, and review threads override stale summary prose.
 4. Continue with the next unfinished task. Update the summary only when state changes. Do not post a routine session-resume comment.
